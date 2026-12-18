@@ -46,3 +46,9 @@ python wuyu_inventory.py
 ```
 
 请勿将包含经营数据的数据库或照片备份上传到公开仓库。
+
+## Android 版（开发中 / 2.2）
+- Android 工程位于 `android/`，通过 GitHub Actions 的 **Build Android APK** 工作流生成 APK。
+- 手机端提供离线商品入库、库存、销售/退货、经营概览、检测清单与客户报告打印、JSON 备份/恢复。
+- Android 与 Windows 目前使用各自的本地数据文件，不会自动同步；可通过 JSON 备份迁移基础业务数据。
+- APK 下载：仓库 Actions → Build Android APK → 最新成功任务 → Artifacts → `雾雨中古铺子-Android-APK`。
