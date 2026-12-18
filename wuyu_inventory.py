@@ -1294,6 +1294,11 @@ class App(tk.Tk):
         def on_check_select(_event=None):
             sel=tree.selection()
             if not sel:return
+            previous=selected["index"]
+            if previous is not None:
+                checks[previous]["status"]=status.get()
+                checks[previous]["note"]=note.get().strip()
+                checks[previous]["method"]=method.get().strip()
             n=int(sel[0]);selected["index"]=n;c=checks[n]
             current.set(c["section"]+" / "+c["item"]);status.set(c["status"]);note.set(c["note"]);method.set(c["method"])
         def update_check():
