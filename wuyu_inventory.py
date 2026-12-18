@@ -1506,7 +1506,7 @@ class App(tk.Tk):
                 for folder in (PHOTO_DIR,QR_DIR,INSPECTION_DIR):
                     if folder.exists():
                         for p in folder.rglob("*"):
-                            if p.is_file():z.write(p,p.relative_to(ROOT))
+                            if p.is_file():z.write(p,p.relative_to(DATA_DIR))
             messagebox.showinfo("备份完成",f"数据库、照片及二维码已备份：\n{target}")
         except Exception as e:messagebox.showerror("备份失败",str(e))
 
