@@ -6,7 +6,7 @@ from datetime import date, datetime
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-APP_NAME = "雾雨中古铺子 2.1"
+APP_NAME = "雾雨中古铺子 2.2"
 CUTOFF = "2026-09-11"
 DB_NAME = "camera_inventory.db"
 
@@ -537,6 +537,189 @@ DB_PATH = ROOT / DB_NAME
 PHOTO_DIR = ROOT / "商品照片"
 QR_DIR = ROOT / "商品二维码"
 
+def inspection_template(category, lens):
+    """按机型类别生成检测项；默认全部未检测，不把未测项目视为正常。"""
+    cat = (category or "").lower()
+    is_medium = "中画幅" in cat or any(x in cat for x in ("rb67","rz67","645","67ii","哈苏"))
+    is_rangefinder = "旁轴" in cat or "双反" in cat
+    is_slr = "单反" in cat or is_medium
+    groups = [
+      ("外观与结构", [
+        "顶盖/底板磕碰、划痕与掉漆", "蒙皮/饰皮起翘、破损", "螺丝与拆修痕迹",
+        "机身接缝、变形及结构松动", "后盖/铰链/锁扣", "暗箱清洁与遮光海绵",
+        "电池仓、触点及腐蚀情况", "热靴/闪光灯接口/背带环"
+      ]),
+      ("快门与机械", [
+        "快门各档动作（逐档检查）", "快门速度准确性（是否使用测速设备）",
+        "B门/长时间曝光", "过片与计数器", "回片机构/回片按钮",
+        "快门帘/幕帘完整性", "自拍/延时机构"
+      ]),
+      ("测光与电子", [
+        "测光显示/指针/LED", "测光准确性（是否与参考表对比）",
+        "曝光模式/电子快门", "LCD/背光/指示灯", "电路与电池供电稳定性",
+        "闪光灯触发/同步"
+      ]),
+      ("取景与对焦", [
+        "取景器清洁度（灰尘/霉斑/雾化）", "对焦屏/裂纹/划痕/污渍",
+        "屈光度调节（如有）"
+      ])
+    ]
+    if is_slr:
+        groups[1][1].extend(["反光镜动作/回位", "反光镜预升功能（如有）", "光圈联动拨杆/景深预览"])
+    if is_rangefinder:
+        groups[3][1].extend(["旁轴黄斑/测距窗清晰度", "近距离与无限远测距联动", "黄斑重合与实际合焦一致性", "取景框线/视差机构"])
+    if is_medium:
+        groups.append(("中画幅专属", [
+          "片仓/后背安装与锁止", "片轴/卷片轴与过片联动", "画幅计数器/计数窗",
+          "压片板/胶片导轨", "暗板/暗板插槽（如有）", "后背密封与遮光",
+          "反光镜升降/回位（如适用）", "画幅切换/遮挡板（如有）"
+        ]))
+    if lens and lens.strip() and lens.strip() != "机身单机":
+        groups.append(("镜头检测", [
+          "前组/后组霉斑", "镜片雾化/ haze", "镜片划痕/镀膜损伤",
+          "镜片脱胶/气泡/边缘发白", "光圈叶片开合与回弹", "光圈叶片油污",
+          "对焦环阻尼与行程", "光圈环档位与定位", "卡口/锁定机构",
+          "无限远合焦（需实际检查）", "滤镜螺纹/附件接口"
+        ]))
+    groups.append(("实拍与附件", [
+      "胶卷实拍验证", "底片是否检查漏光/划痕/走片异常",
+      "随机器附件与清单核对", "其他需向客户说明的事项"
+    ]))
+    return [{"section": section, "item": item, "status": "未检测", "note": "", "method": ""}
+            for section, items in groups for item in items]
+
+
+def build_inspection_pdf(item, report, checks, photos, target):
+    """生成不含采购价/利润的客户版 A4 检测报告。"""
+    try:
+        from reportlab.lib import colors
+        from reportlab.lib.enums import TA_LEFT, TA_CENTER
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.units import mm
+        from reportlab.platypus import (SimpleDocTemplate, Paragraph, Spacer, Table,
+            TableStyle, Image as RLImage, KeepTogether)
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+    except ImportError as exc:
+        raise RuntimeError("PDF组件未安装，请重新下载 2.2 版本。") from exc
+
+    font_candidates = [
+      Path("C:/Windows/Fonts/msyh.ttc"), Path("C:/Windows/Fonts/simsun.ttc"),
+      Path("C:/Windows/Fonts/simhei.ttf")
+    ]
+    font_path = next((p for p in font_candidates if p.exists()), None)
+    if not font_path:
+        raise RuntimeError("未找到 Windows 中文字体（微软雅黑/宋体/黑体），无法生成中文 PDF。")
+    try:
+        pdfmetrics.registerFont(TTFont("WuyuCN", str(font_path), subfontIndex=0))
+    except TypeError:
+        pdfmetrics.registerFont(TTFont("WuyuCN", str(font_path)))
+
+    ink = colors.HexColor("#292d25")
+    green = colors.HexColor("#35483b")
+    gold = colors.HexColor("#b18a4a")
+    paper = colors.HexColor("#f5f1e7")
+    muted = colors.HexColor("#6f7068")
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("WuyuTitle", parent=styles["Title"], fontName="WuyuCN",
+        fontSize=19, leading=24, textColor=green, alignment=TA_LEFT, spaceAfter=2)
+    sub_style = ParagraphStyle("WuyuSub", parent=styles["Normal"], fontName="WuyuCN",
+        fontSize=7.5, leading=10, textColor=muted, spaceAfter=8)
+    body = ParagraphStyle("WuyuBody", parent=styles["Normal"], fontName="WuyuCN",
+        fontSize=8.5, leading=12, textColor=ink)
+    small = ParagraphStyle("WuyuSmall", parent=body, fontSize=7.5, leading=10)
+    section_style = ParagraphStyle("WuyuSection", parent=styles["Heading2"], fontName="WuyuCN",
+        fontSize=10.5, leading=14, textColor=green, spaceBefore=8, spaceAfter=5)
+    note_style = ParagraphStyle("WuyuNote", parent=body, fontSize=8, leading=11)
+    def P(value, style=body):
+        value = str(value or "—").replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\n","<br/>")
+        return Paragraph(value, style)
+
+    doc = SimpleDocTemplate(str(target), pagesize=A4, rightMargin=14*mm, leftMargin=14*mm,
+        topMargin=13*mm, bottomMargin=15*mm, title="雾雨中古铺子相机检测报告",
+        author="雾雨中古铺子")
+    story = [
+      P("雾雨中古铺子", title_style),
+      P("VINTAGE CAMERA WORKROOM　/　中古胶片相机检测报告　 CUSTOMER INSPECTION REPORT", sub_style)
+    ]
+    brand_model = " ".join(x for x in [item["brand"], item["model"]] if x)
+    meta = [
+      [P("<b>商品编号</b>",small), P(item["code"],body), P("<b>检测日期</b>",small), P(report["inspection_date"],body)],
+      [P("<b>相机型号</b>",small), P(brand_model,body), P("<b>相机类型</b>",small), P(item["category"],body)],
+      [P("<b>镜头配置</b>",small), P(item["lens"],body), P("<b>机身序列号</b>",small), P(report["body_serial"],body)],
+      [P("<b>镜头序列号</b>",small), P(report["lens_serial"],body), P("<b>外观成色</b>",small), P(report["grade"],body)]
+    ]
+    mt = Table(meta, colWidths=[22*mm, 57*mm, 23*mm, 76*mm])
+    mt.setStyle(TableStyle([
+      ("BACKGROUND",(0,0),(0,-1),paper),("BACKGROUND",(2,0),(2,-1),paper),
+      ("GRID",(0,0),(-1,-1),0.35,colors.HexColor("#d7d0bf")),
+      ("VALIGN",(0,0),(-1,-1),"MIDDLE"),("LEFTPADDING",(0,0),(-1,-1),6),
+      ("RIGHTPADDING",(0,0),(-1,-1),6),("TOPPADDING",(0,0),(-1,-1),5),
+      ("BOTTOMPADDING",(0,0),(-1,-1),5)
+    ]))
+    story += [mt, Spacer(1,7)]
+    statuses = ["正常","轻微瑕疵","存在问题","未检测","不适用"]
+    counts = {s:sum(1 for c in checks if c["status"]==s) for s in statuses}
+    summary = "　".join(f"{s}：{counts[s]}" for s in statuses)
+    story += [P("<b>检测概况：</b>"+summary, body), P("<b>实拍验证：</b>"+report["film_test"], body)]
+    sections = []
+    for c in checks:
+        sections.append(c)
+    by_section = {}
+    for c in sections: by_section.setdefault(c["section"], []).append(c)
+    for section, rows in by_section.items():
+        story.append(P(section, section_style))
+        data = [[P("<b>检测项目</b>",small),P("<b>结果</b>",small),P("<b>具体情况 / 检测方法</b>",small)]]
+        for c in rows:
+            detail = c["note"]
+            if c["method"]: detail = (detail + "；" if detail else "") + "检测方法：" + c["method"]
+            data.append([P(c["item"],small),P(c["status"],small),P(detail or "—",small)])
+        t = Table(data, colWidths=[61*mm,25*mm,92*mm], repeatRows=1, hAlign="LEFT")
+        t.setStyle(TableStyle([
+          ("BACKGROUND",(0,0),(-1,0),green),("TEXTCOLOR",(0,0),(-1,0),colors.white),
+          ("GRID",(0,0),(-1,-1),0.3,colors.HexColor("#d7d0bf")),
+          ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,paper]),
+          ("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),5),
+          ("RIGHTPADDING",(0,0),(-1,-1),5),("TOPPADDING",(0,0),(-1,-1),4),
+          ("BOTTOMPADDING",(0,0),(-1,-1),4)
+        ]))
+        story.append(t)
+    story += [P("外观瑕疵与特别说明",section_style), P(report["conclusion"],note_style),
+              P(report["general_note"],note_style)]
+    valid_photos = [p for p in photos if Path(p).exists()]
+    if valid_photos:
+        story.append(P("瑕疵 / 实物照片",section_style))
+        cells=[]
+        for path in valid_photos[:6]:
+            try:
+                img=RLImage(path, width=78*mm, height=52*mm, kind="proportional")
+                cells.append(img)
+            except Exception:
+                continue
+        for i in range(0,len(cells),2):
+            pair=cells[i:i+2]
+            if len(pair)==1: pair.append("")
+            story.append(Table([pair],colWidths=[84*mm,84*mm],
+                style=TableStyle([("VALIGN",(0,0),(-1,-1),"MIDDLE"),("ALIGN",(0,0),(-1,-1),"CENTER"),
+                                  ("BOTTOMPADDING",(0,0),(-1,-1),6)])))
+    story += [Spacer(1,8), P("说明：本报告仅记录本次实际检查项目与结果。标注“未检测”或“未进行实拍验证”的项目，不代表该项目正常；不同胶片、镜头、附件及使用环境可能影响实际表现。",small),
+              P("雾雨中古铺子　·　中古器材检测记录",small)]
+    def footer(canvas, doc):
+        canvas.saveState()
+        w,h=A4
+        canvas.setStrokeColor(gold);canvas.setLineWidth(0.5)
+        canvas.line(14*mm,10*mm,w-14*mm,10*mm)
+        canvas.setFont("WuyuCN",7);canvas.setFillColor(muted)
+        canvas.drawString(14*mm,6*mm,"雾雨中古铺子　/　客户检测报告")
+        canvas.drawRightString(w-14*mm,6*mm,f"第 {doc.page} 页")
+        canvas.restoreState()
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
+
+
+
+INSPECTION_DIR = ROOT / "检测报告"
+
 class StoreDB:
     def __init__(self):
         self.conn = sqlite3.connect(DB_PATH)
@@ -573,6 +756,23 @@ class StoreDB:
           note TEXT
         );
         """)
+        CREATE TABLE IF NOT EXISTS inspection_reports(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL UNIQUE,
+          inspection_date TEXT, body_serial TEXT, lens_serial TEXT, grade TEXT,
+          film_test TEXT, conclusion TEXT, general_note TEXT, updated_at TEXT,
+          FOREIGN KEY(item_id) REFERENCES items(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS inspection_checks(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, report_id INTEGER NOT NULL,
+          section TEXT, item TEXT, status TEXT, note TEXT, method TEXT, order_index INTEGER,
+          FOREIGN KEY(report_id) REFERENCES inspection_reports(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS inspection_photos(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, report_id INTEGER NOT NULL,
+          file_path TEXT NOT NULL, added_at TEXT,
+          FOREIGN KEY(report_id) REFERENCES inspection_reports(id) ON DELETE CASCADE
+        );
+
         # 向旧版本平滑迁移：旧表已存在时补齐可能缺少的字段
         existing = {r["name"] for r in self.conn.execute("PRAGMA table_info(items)")}
         additions = {
@@ -689,6 +889,49 @@ class StoreDB:
         self.conn.commit()
 
     def report(self, month):
+    def get_inspection(self, item_id):
+        report = self.conn.execute("SELECT * FROM inspection_reports WHERE item_id=?", (item_id,)).fetchone()
+        if not report:
+            return None, inspection_template(
+                self.conn.execute("SELECT category,lens FROM items WHERE id=?", (item_id,)).fetchone()["category"],
+                self.conn.execute("SELECT category,lens FROM items WHERE id=?", (item_id,)).fetchone()["lens"])
+        checks = [dict(r) for r in self.conn.execute(
+            "SELECT section,item,status,note,method FROM inspection_checks WHERE report_id=? ORDER BY order_index,id",
+            (report["id"],))]
+        photos = [r["file_path"] for r in self.conn.execute(
+            "SELECT file_path FROM inspection_photos WHERE report_id=? ORDER BY id", (report["id"],))]
+        return dict(report), checks, photos
+
+    def save_inspection(self, item_id, meta, checks):
+        now = datetime.now().isoformat(timespec="seconds")
+        cur = self.conn.execute("SELECT id FROM inspection_reports WHERE item_id=?", (item_id,)).fetchone()
+        values = (meta["inspection_date"],meta["body_serial"],meta["lens_serial"],meta["grade"],
+                  meta["film_test"],meta["conclusion"],meta["general_note"],now)
+        if cur:
+            report_id=cur["id"]
+            self.conn.execute("""UPDATE inspection_reports SET inspection_date=?,body_serial=?,lens_serial=?,
+              grade=?,film_test=?,conclusion=?,general_note=?,updated_at=? WHERE id=?""", values+(report_id,))
+        else:
+            c=self.conn.execute("""INSERT INTO inspection_reports(item_id,inspection_date,body_serial,lens_serial,
+              grade,film_test,conclusion,general_note,updated_at) VALUES(?,?,?,?,?,?,?,?,?)""",(item_id,)+values)
+            report_id=c.lastrowid
+        self.conn.execute("DELETE FROM inspection_checks WHERE report_id=?", (report_id,))
+        for i,c in enumerate(checks):
+            self.conn.execute("""INSERT INTO inspection_checks(report_id,section,item,status,note,method,order_index)
+              VALUES(?,?,?,?,?,?,?)""",(report_id,c["section"],c["item"],c["status"],c["note"],c["method"],i))
+        self.conn.commit()
+        return report_id
+
+    def add_inspection_photo(self, report_id, path):
+        INSPECTION_DIR.mkdir(exist_ok=True)
+        src=Path(path)
+        dest=INSPECTION_DIR/(f"inspection_{report_id}_{datetime.now():%Y%m%d%H%M%S}_{src.name}")
+        shutil.copy2(src,dest)
+        self.conn.execute("INSERT INTO inspection_photos(report_id,file_path,added_at) VALUES(?,?,?)",
+            (report_id,str(dest),datetime.now().isoformat(timespec="seconds")))
+        self.conn.commit()
+
+    def report(self, month):
         rows=self.conn.execute("SELECT * FROM sales_history WHERE returned=0 AND sale_date LIKE ?",(month+"%",)).fetchall()
         revenue=sum(float(r["sale_price"] or 0) for r in rows)
         direct=sum(float(r["direct_cost"] or 0) for r in rows)
@@ -705,6 +948,10 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP_NAME); self.geometry("1320x820"); self.minsize(1080,680)
+        try:
+            icon_path = Path(getattr(sys, "_MEIPASS", str(ROOT))) / "app_icon.ico"
+            if icon_path.exists(): self.iconbitmap(str(icon_path))
+        except Exception: pass
         self.db=StoreDB(); self.selected_id=None
         self.style = ttk.Style(self)
         try: self.style.theme_use("clam")
@@ -782,6 +1029,7 @@ class App(tk.Tk):
         ttk.Button(bar,text="办理退货",command=self.return_dialog).pack(side="right",padx=3)
         ttk.Button(bar,text="添加实物照片",command=self.add_photos).pack(side="right",padx=3)
         ttk.Button(bar,text="生成商品二维码",command=self.make_qr).pack(side="right",padx=3)
+        ttk.Button(bar,text="检测 / 打印报告",command=self.inspection_dialog).pack(side="right",padx=3)
         cols=("code","brand","model","category","lens","condition","purchase_date","cost","status","age","sale_price","profit")
         self.tree=ttk.Treeview(self.stock,columns=cols,show="headings",height=20)
         labels=["商品编号","品牌","机型","类型","镜头","成色","采购日期","总成本","状态","库龄","售价","利润"]
@@ -973,6 +1221,135 @@ class App(tk.Tk):
         ttk.Button(win,text="确认退货",command=save).grid(row=4,column=1,sticky="e",pady=10)
 
     def add_photos(self):
+    def inspection_dialog(self):
+        iid=self.get_selected()
+        if iid is None:return
+        item=self.db.conn.execute("SELECT * FROM items WHERE id=?",(iid,)).fetchone()
+        result=self.db.get_inspection(iid)
+        if result[0] is None:
+            meta={"inspection_date":date.today().isoformat(),"body_serial":"","lens_serial":"",
+                  "grade":item["condition"] or "","film_test":"未进行胶卷实拍验证",
+                  "conclusion":"","general_note":""}
+            checks=result[1]; photos=[]; report_id=None
+        else:
+            report,checks,photos=result
+            meta={k:report[k] or "" for k in ("inspection_date","body_serial","lens_serial","grade","film_test","conclusion","general_note")}
+            report_id=report["id"]
+        if not checks: checks=inspection_template(item["category"],item["lens"])
+        checks=[dict(c) for c in checks]
+        win=tk.Toplevel(self);win.title(f"检测报告 · {item['code']} · {item['model']}")
+        win.geometry("1080x780");win.minsize(900,650);win.transient(self)
+        head=ttk.Frame(win,padding=10);head.pack(fill="x")
+        ttk.Label(head,text=f"{item['code']}  |  {item['brand'] or ''} {item['model']}  |  {item['lens'] or '机身单机'}",
+                  font=("Microsoft YaHei UI",11,"bold")).grid(row=0,column=0,columnspan=6,sticky="w",pady=(0,8))
+        fields=[("检测日期","inspection_date"),("机身序列号","body_serial"),("镜头序列号","lens_serial"),
+                ("外观成色","grade"),("胶卷实拍验证","film_test")]
+        vv={}
+        for i,(label,key) in enumerate(fields):
+            row=1+i//3; col=(i%3)*2
+            ttk.Label(head,text=label).grid(row=row,column=col,sticky="e",padx=4,pady=4)
+            vv[key]=tk.StringVar(value=meta[key])
+            if key=="film_test":
+                widget=ttk.Combobox(head,textvariable=vv[key],values=["未进行胶卷实拍验证","已装卷试拍，未检查底片","已装卷试拍并检查底片","仅做空机功能测试"],width=27)
+            else: widget=ttk.Entry(head,textvariable=vv[key],width=27)
+            widget.grid(row=row,column=col+1,sticky="w",padx=4,pady=4)
+        body=ttk.Frame(win,padding=(10,0,10,8));body.pack(fill="both",expand=True)
+        ttk.Label(body,text="检测项目（默认均为“未检测”；请逐项核验后再修改结果）",
+                  foreground=self.colors["green"],font=("Microsoft YaHei UI",10,"bold")).pack(anchor="w",pady=5)
+        cols=("section","item","status","note")
+        tree=ttk.Treeview(body,columns=cols,show="headings",height=15)
+        for c,l,w in [("section","分类",115),("item","检测项目",310),("status","结果",100),("note","瑕疵 / 说明",390)]:
+            tree.heading(c,text=l);tree.column(c,width=w,anchor="w")
+        tree.pack(fill="both",expand=True)
+        def fill_tree(select=None):
+            for x in tree.get_children():tree.delete(x)
+            for n,c in enumerate(checks):
+                tree.insert("","end",iid=str(n),values=(c["section"],c["item"],c["status"],c["note"]))
+            if select is not None and str(select) in tree.get_children():
+                tree.selection_set(str(select));tree.see(str(select))
+        fill_tree()
+        edit=ttk.LabelFrame(body,text="当前项目记录",padding=8);edit.pack(fill="x",pady=7)
+        current=tk.StringVar(value="");status=tk.StringVar(value="未检测")
+        note=tk.StringVar(value="");method=tk.StringVar(value="")
+        ttk.Label(edit,textvariable=current,foreground=self.colors["green"]).grid(row=0,column=0,columnspan=4,sticky="w",pady=3)
+        ttk.Label(edit,text="检测结果").grid(row=1,column=0,sticky="e",padx=4)
+        ttk.Combobox(edit,textvariable=status,values=["正常","轻微瑕疵","存在问题","未检测","不适用"],state="readonly",width=14).grid(row=1,column=1,sticky="w",padx=4)
+        ttk.Label(edit,text="瑕疵/说明").grid(row=1,column=2,sticky="e",padx=4)
+        ttk.Entry(edit,textvariable=note,width=55).grid(row=1,column=3,sticky="ew",padx=4)
+        ttk.Label(edit,text="检测方法/条件").grid(row=2,column=0,sticky="e",padx=4,pady=4)
+        ttk.Entry(edit,textvariable=method,width=75).grid(row=2,column=1,columnspan=3,sticky="ew",padx=4,pady=4)
+        edit.columnconfigure(3,weight=1)
+        selected={"index":None}
+        def on_check_select(_event=None):
+            sel=tree.selection()
+            if not sel:return
+            n=int(sel[0]);selected["index"]=n;c=checks[n]
+            current.set(c["section"]+" / "+c["item"]);status.set(c["status"]);note.set(c["note"]);method.set(c["method"])
+        def update_check():
+            n=selected["index"]
+            if n is None:return
+            checks[n]["status"]=status.get();checks[n]["note"]=note.get().strip();checks[n]["method"]=method.get().strip()
+            fill_tree(n)
+        tree.bind("<<TreeviewSelect>>",on_check_select)
+        rowbar=ttk.Frame(body);rowbar.pack(fill="x")
+        ttk.Button(rowbar,text="保存当前项目",command=update_check).pack(side="left",padx=3)
+        ttk.Button(rowbar,text="添加瑕疵照片",command=lambda:add_photo()).pack(side="left",padx=3)
+        photo_label=ttk.Label(rowbar,text=f"已添加瑕疵照片：{len(photos)} 张",foreground="#777568");photo_label.pack(side="left",padx=10)
+        note_box=ttk.LabelFrame(body,text="外观瑕疵与综合说明（客户可见）",padding=6);note_box.pack(fill="x",pady=6)
+        conclusion=tk.StringVar(value=meta["conclusion"]);general=tk.StringVar(value=meta["general_note"])
+        ttk.Label(note_box,text="主要瑕疵").grid(row=0,column=0,sticky="e",padx=4)
+        ttk.Entry(note_box,textvariable=conclusion,width=65).grid(row=0,column=1,sticky="ew",padx=4)
+        ttk.Label(note_box,text="补充说明").grid(row=1,column=0,sticky="e",padx=4)
+        ttk.Entry(note_box,textvariable=general,width=65).grid(row=1,column=1,sticky="ew",padx=4)
+        note_box.columnconfigure(1,weight=1)
+        def add_photo():
+            nonlocal report_id,photos
+            if report_id is None:
+                m={k:vv[k].get().strip() for k in vv};m.update(conclusion=conclusion.get().strip(),general_note=general.get().strip())
+                update_check()
+                report_id=self.db.save_inspection(iid,m,checks)
+            paths=filedialog.askopenfilenames(parent=win,title="选择瑕疵或实物照片",
+                filetypes=[("图片","*.jpg *.jpeg *.png *.webp *.bmp"),("所有文件","*.*")])
+            if not paths:return
+            try:
+                for p in paths:self.db.add_inspection_photo(report_id,p)
+                result=self.db.get_inspection(iid);photos=result[2]
+                photo_label.config(text=f"已添加瑕疵照片：{len(photos)} 张")
+            except Exception as e:messagebox.showerror("照片添加失败",str(e),parent=win)
+        def collect_meta():
+            update_check()
+            m={k:vv[k].get().strip() for k in vv}
+            m["conclusion"]=conclusion.get().strip();m["general_note"]=general.get().strip()
+            return m
+        def save_only():
+            try:
+                nonlocal report_id
+                report_id=self.db.save_inspection(iid,collect_meta(),checks)
+                messagebox.showinfo("保存成功","检测记录已保存到该商品档案。",parent=win)
+            except Exception as e:messagebox.showerror("保存失败",str(e),parent=win)
+        def export_pdf():
+            try:
+                nonlocal report_id
+                report_id=self.db.save_inspection(iid,collect_meta(),checks)
+                result=self.db.get_inspection(iid);report,stored_checks,stored_photos=result
+                target=filedialog.asksaveasfilename(parent=win,title="导出客户版检测报告 PDF",
+                    defaultextension=".pdf",initialfile=f"{item['code']}_检测报告.pdf",filetypes=[("PDF 文件","*.pdf")])
+                if not target:return
+                build_inspection_pdf(item,report,stored_checks,stored_photos,target)
+                messagebox.showinfo("PDF已生成",f"客户版检测报告已生成：\n{target}\n不包含采购价、销售价及利润。",parent=win)
+                if messagebox.askyesno("打开报告","是否立即打开 PDF 预览/打印？",parent=win):
+                    if sys.platform.startswith("win"):os.startfile(target)
+                    else:messagebox.showinfo("报告路径",target,parent=win)
+            except Exception as e:messagebox.showerror("生成失败",str(e),parent=win)
+        bottom=ttk.Frame(win,padding=10);bottom.pack(fill="x")
+        ttk.Label(bottom,text="提示：未检测项目不会自动判定正常；测速、测光准确性和胶卷实拍请注明实际验证方式。",
+                  foreground="#8a5a00").pack(side="left")
+        ttk.Button(bottom,text="保存检测记录",command=save_only).pack(side="right",padx=4)
+        ttk.Button(bottom,text="导出 / 打印客户报告 PDF",command=export_pdf).pack(side="right",padx=4)
+        if tree.get_children():
+            tree.selection_set("0");tree.focus("0");on_check_select()
+
+    def add_photos(self):
         iid=self.get_selected()
         if iid is None:return
         paths=filedialog.askopenfilenames(title="选择商品实物照片",filetypes=[("图片","*.jpg *.jpeg *.png *.webp *.bmp"),("所有文件","*.*")])
@@ -1076,7 +1453,7 @@ class App(tk.Tk):
             self.db.conn.commit()
             with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
                 z.write(DB_PATH,DB_NAME)
-                for folder in (PHOTO_DIR,QR_DIR):
+                for folder in (PHOTO_DIR,QR_DIR,INSPECTION_DIR):
                     if folder.exists():
                         for p in folder.rglob("*"):
                             if p.is_file():z.write(p,p.relative_to(ROOT))
