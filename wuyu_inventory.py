@@ -887,7 +887,6 @@ class StoreDB:
                           (item_id,str(dest),datetime.now().isoformat(timespec="seconds")))
         self.conn.commit()
 
-    def report(self, month):
     def get_inspection(self, item_id):
         report = self.conn.execute("SELECT * FROM inspection_reports WHERE item_id=?", (item_id,)).fetchone()
         if not report:
@@ -1219,7 +1218,6 @@ class App(tk.Tk):
             except Exception as e:messagebox.showerror("退货失败",str(e))
         ttk.Button(win,text="确认退货",command=save).grid(row=4,column=1,sticky="e",pady=10)
 
-    def add_photos(self):
     def inspection_dialog(self):
         iid=self.get_selected()
         if iid is None:return
