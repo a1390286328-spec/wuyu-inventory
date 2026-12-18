@@ -187,16 +187,49 @@ class App(tk.Tk):
         super().__init__()
         self.title(APP_NAME); self.geometry("1320x820"); self.minsize(1080,680)
         self.db=StoreDB(); self.selected_id=None
-        try: ttk.Style(self).theme_use("vista")
+        self.style = ttk.Style(self)
+        try: self.style.theme_use("clam")
         except tk.TclError: pass
+        self.apply_vintage_theme()
+        self.configure(background="#eee9dc")
         self.protocol("WM_DELETE_WINDOW",self.close)
         self.build(); self.refresh()
 
+    def apply_vintage_theme(self):
+        # 胶片时代的暖纸色、橄榄绿与黄铜色
+        c={"paper":"#eee9dc","panel":"#f8f5ec","white":"#fffdf7","ink":"#292d25",
+           "muted":"#777568","green":"#35483b","green2":"#506653","gold":"#b18a4a",
+           "line":"#d7d0bf"}
+        self.colors=c
+        self.style.configure(".",font=("Microsoft YaHei UI",9),background=c["paper"],foreground=c["ink"])
+        self.style.configure("TFrame",background=c["paper"])
+        self.style.configure("Panel.TFrame",background=c["panel"])
+        self.style.configure("Header.TFrame",background=c["green"])
+        self.style.configure("TLabel",background=c["paper"],foreground=c["ink"])
+        self.style.configure("Muted.TLabel",background=c["paper"],foreground=c["muted"])
+        self.style.configure("Header.TLabel",background=c["green"],foreground="#f5f0e4",font=("Microsoft YaHei UI",19,"bold"))
+        self.style.configure("HeaderSub.TLabel",background=c["green"],foreground="#d8d0bd",font=("Microsoft YaHei UI",9))
+        self.style.configure("BrandMark.TLabel",background=c["green"],foreground="#d2ad68",font=("Georgia",10,"bold"))
+        self.style.configure("TLabelframe",background=c["panel"],bordercolor=c["line"],relief="solid")
+        self.style.configure("TLabelframe.Label",background=c["panel"],foreground=c["green"],font=("Microsoft YaHei UI",9,"bold"))
+        self.style.configure("TButton",background="#e3ddce",foreground=c["ink"],bordercolor=c["line"],padding=(11,7),relief="flat",font=("Microsoft YaHei UI",9,"bold"))
+        self.style.map("TButton",background=[("active","#d8cfbb"),("pressed",c["gold"])])
+        self.style.configure("TEntry",fieldbackground=c["white"],foreground=c["ink"],bordercolor=c["line"],insertcolor=c["green"],padding=6)
+        self.style.configure("TCombobox",fieldbackground=c["white"],background=c["white"],foreground=c["ink"],bordercolor=c["line"],padding=5)
+        self.style.map("TCombobox",fieldbackground=[("readonly",c["white"])])
+        self.style.configure("TNotebook",background=c["paper"],borderwidth=0,tabmargins=(3,5,3,0))
+        self.style.configure("TNotebook.Tab",background="#ded8c9",foreground=c["muted"],padding=(16,10),font=("Microsoft YaHei UI",9,"bold"))
+        self.style.map("TNotebook.Tab",background=[("selected",c["panel"]),("active","#e8e1d2")],foreground=[("selected",c["green"]),("active",c["ink"])])
+        self.style.configure("Treeview",background=c["white"],fieldbackground=c["white"],foreground=c["ink"],rowheight=30,bordercolor=c["line"],relief="flat")
+        self.style.configure("Treeview.Heading",background=c["green"],foreground="#fffaf0",font=("Microsoft YaHei UI",9,"bold"),padding=(7,9),relief="flat")
+        self.style.map("Treeview",background=[("selected","#dce2d4")],foreground=[("selected",c["green"])])
+
     def build(self):
-        top=ttk.Frame(self,padding=10); top.pack(fill="x")
-        ttk.Label(top,text="雾雨中古铺子 2.0",font=("Microsoft YaHei UI",18,"bold")).pack(side="left")
-        ttk.Label(top,text="  本地数据 · 照片管理 · 二维码 · 合伙分账",foreground="#666").pack(side="left",pady=7)
-        self.tabs=ttk.Notebook(self); self.tabs.pack(fill="both",expand=True,padx=10,pady=(0,10))
+        top=ttk.Frame(self,padding=(22,16),style="Header.TFrame"); top.pack(fill="x")
+        ttk.Label(top,text="雾雨中古铺子",style="Header.TLabel").pack(side="left")
+        ttk.Label(top,text="  /  VINTAGE CAMERA WORKROOM",style="BrandMark.TLabel").pack(side="left",pady=8)
+        ttk.Label(top,text="\n中古相机 · 胶片器材 · 进销存管理",style="HeaderSub.TLabel").pack(side="right",pady=3)
+        self.tabs=ttk.Notebook(self); self.tabs.pack(fill="both",expand=True,padx=14,pady=(12,14))
         self.home=ttk.Frame(self.tabs,padding=12); self.tabs.add(self.home,text="经营看板")
         self.stock=ttk.Frame(self.tabs,padding=10); self.tabs.add(self.stock,text="商品与照片")
         self.buy=ttk.Frame(self.tabs,padding=12); self.tabs.add(self.buy,text="采购入库")
