@@ -64,6 +64,9 @@ class StoreDB:
         for name, typ in additions.items():
             if name not in existing:
                 self.conn.execute(f"ALTER TABLE items ADD COLUMN {name} {typ}")
+        # 按既定合伙约定补齐旧版商品的默认分成：截止日前个人，之后合伙采购按二哥40%
+        self.conn.execute("UPDATE items SET partner_ratio=0 WHERE purchase_date < ?", (CUTOFF,))
+        self.conn.execute("UPDATE items SET partner_ratio=40, funding=COALESCE(NULLIF(funding,''),'合伙资金') WHERE purchase_date >= ? AND COALESCE(partner_ratio,0)=0", (CUTOFF,))
         # 旧版已登记销售数据迁入销售历史，避免升级后月报丢失
         self.conn.execute("""INSERT INTO sales_history(item_id,code,sale_date,sale_price,channel,direct_cost,
           selling_cost,profit,partner_ratio,returned)
@@ -106,6 +109,12 @@ class StoreDB:
         if item_id:
             keys=list(d)
             self.conn.execute("UPDATE items SET "+",".join(k+"=?" for k in keys)+" WHERE id=?",[*[d[k] for k in keys],item_id])
+            sold=self.conn.execute("SELECT * FROM items WHERE id=?",(item_id,)).fetchone()
+            if sold["status"]=="已售":
+                direct=self.cost(sold)
+                selling=sum(float(sold[k] or 0) for k in ("platform_fee","outbound_shipping","aftersale_loss"))
+                self.conn.execute("UPDATE sales_history SET direct_cost=?,selling_cost=?,profit=?,partner_ratio=? WHERE item_id=? AND returned=0",
+                    (direct,selling,float(sold["sale_price"] or 0)-direct-selling,float(sold["partner_ratio"] or 0),item_id))
         else:
             keys=list(d)
             self.conn.execute(f"INSERT INTO items({','.join(keys)}) VALUES({','.join('?' for _ in keys)})",[d[k] for k in keys])
@@ -431,12 +440,14 @@ class App(tk.Tk):
     def refresh_partner(self):
         for x in self.cap_tree.get_children():self.cap_tree.delete(x)
         rows=self.db.conn.execute("SELECT * FROM capital_ledger ORDER BY id DESC").fetchall()
-        signed=0
+        invested=0
+        paid_profit=0
         for r in rows:
-            sign=-1 if r["entry_type"] in ("退还投资本金","已支付二哥分红") else 1
-            signed += sign*float(r["amount"] or 0)
+            if r["entry_type"] in ("二哥投资本金","二哥追加投资"): invested += float(r["amount"] or 0)
+            elif r["entry_type"]=="退还投资本金": invested -= float(r["amount"] or 0)
+            elif r["entry_type"]=="已支付二哥分红": paid_profit += float(r["amount"] or 0)
             self.cap_tree.insert("","end",values=(r["entry_date"],r["entry_type"],f"{r['amount']:.2f}",r["note"]))
-        self.cap_summary.config(text=f"二哥投资及资金余额参考：¥{signed:,.2f}（投资/追加 − 退还本金 − 已支付二哥分红；不是银行账户实时余额）")
+        self.cap_summary.config(text=f"二哥未退投资本金参考：¥{invested:,.2f}；累计已支付二哥分红：¥{paid_profit:,.2f}（分开核算，不代表银行账户余额）")
 
     def refresh_month(self):
         month=self.month_var.get().strip()
@@ -466,7 +477,7 @@ class App(tk.Tk):
         stock=[r for r in rows if r["status"]=="在库"];sold=[r for r in rows if r["status"]=="已售"]
         today=date.today().strftime("%Y-%m")
         rep=self.db.report(today)
-        capital=self.db.conn.execute("SELECT COALESCE(SUM(CASE WHEN entry_type IN ('退还投资本金','已支付二哥分红') THEN -amount ELSE amount END),0) FROM capital_ledger").fetchone()[0]
+        capital=self.db.conn.execute("SELECT COALESCE(SUM(CASE WHEN entry_type IN ('二哥投资本金','二哥追加投资') THEN amount WHEN entry_type='退还投资本金' THEN -amount ELSE 0 END),0) FROM capital_ledger").fetchone()[0]
         vals={"商品总数":len(rows),"在库数量":len(stock),"已售数量":len(sold),"库存成本":sum(self.db.cost(r) for r in stock),
           "累计销售额":sum(float(r["sale_price"] or 0) for r in sold),"累计商品毛利":sum(self.db.profit(r) for r in sold),
           "本月销售额":rep["销售额"],"本月净利润":rep["净利润"],"二哥投资余额":capital}
