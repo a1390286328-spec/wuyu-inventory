@@ -6,7 +6,7 @@ from datetime import date, datetime
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-APP_NAME = "雾雨中古铺子 2.0"
+APP_NAME = "雾雨中古铺子 2.1"
 CUTOFF = "2026-09-11"
 DB_NAME = "camera_inventory.db"
 
