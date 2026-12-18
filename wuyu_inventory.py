@@ -230,19 +230,19 @@ class App(tk.Tk):
         ttk.Label(top,text="  /  VINTAGE CAMERA WORKROOM",style="BrandMark.TLabel").pack(side="left",pady=8)
         ttk.Label(top,text="\n中古相机 · 胶片器材 · 进销存管理",style="HeaderSub.TLabel").pack(side="right",pady=3)
         self.tabs=ttk.Notebook(self); self.tabs.pack(fill="both",expand=True,padx=14,pady=(12,14))
-        self.home=ttk.Frame(self.tabs,padding=12); self.tabs.add(self.home,text="经营看板")
-        self.stock=ttk.Frame(self.tabs,padding=10); self.tabs.add(self.stock,text="商品与照片")
-        self.buy=ttk.Frame(self.tabs,padding=12); self.tabs.add(self.buy,text="采购入库")
-        self.month=ttk.Frame(self.tabs,padding=12); self.tabs.add(self.month,text="月度报表")
-        self.partner=ttk.Frame(self.tabs,padding=12); self.tabs.add(self.partner,text="二哥投资与分账")
+        self.home=ttk.Frame(self.tabs,padding=16,style="Panel.TFrame"); self.tabs.add(self.home,text="  ◈  经营看板  ")
+        self.stock=ttk.Frame(self.tabs,padding=14,style="Panel.TFrame"); self.tabs.add(self.stock,text="  ▣  商品与照片  ")
+        self.buy=ttk.Frame(self.tabs,padding=16,style="Panel.TFrame"); self.tabs.add(self.buy,text="  ＋  采购入库  ")
+        self.month=ttk.Frame(self.tabs,padding=16,style="Panel.TFrame"); self.tabs.add(self.month,text="  ▤  月度报表  ")
+        self.partner=ttk.Frame(self.tabs,padding=16,style="Panel.TFrame"); self.tabs.add(self.partner,text="  ◉  投资与分账  ")
         self.build_home(); self.build_stock(); self.build_buy(); self.build_month(); self.build_partner()
 
     def build_home(self):
         self.cards=ttk.Frame(self.home); self.cards.pack(fill="x")
         self.stat={}
         for i,k in enumerate(["商品总数","在库数量","已售数量","库存成本","累计销售额","累计商品毛利","本月销售额","本月净利润","二哥投资余额"]):
-            f=ttk.LabelFrame(self.cards,text=k,padding=12); f.grid(row=i//3,column=i%3,sticky="nsew",padx=5,pady=5)
-            v=ttk.Label(f,text="—",font=("Microsoft YaHei UI",15,"bold")); v.pack(); self.stat[k]=v
+            f=ttk.LabelFrame(self.cards,text=k,padding=(14,12)); f.grid(row=i//3,column=i%3,sticky="nsew",padx=6,pady=6)
+            v=ttk.Label(f,text="—",font=("Microsoft YaHei UI",16,"bold"),foreground=self.colors["green"]); v.pack(anchor="w"); self.stat[k]=v
         for c in range(3): self.cards.columnconfigure(c,weight=1)
         bar=ttk.Frame(self.home); bar.pack(fill="x",pady=12)
         ttk.Button(bar,text="刷新",command=self.refresh).pack(side="left",padx=4)
@@ -301,8 +301,8 @@ class App(tk.Tk):
         grid=ttk.Frame(self.month); grid.pack(fill="x",pady=12)
         keys=["销售额","商品成本","商品毛利","毛利率","销售相关费用","经营费用","净利润","二哥应占商品利润","本人应占商品利润","成交台数"]
         for i,k in enumerate(keys):
-            box=ttk.LabelFrame(grid,text=k,padding=12); box.grid(row=i//2,column=i%2,sticky="nsew",padx=5,pady=5)
-            v=ttk.Label(box,text="—",font=("Microsoft YaHei UI",13,"bold"));v.pack();self.report_labels[k]=v
+            box=ttk.LabelFrame(grid,text=k,padding=(16,13)); box.grid(row=i//2,column=i%2,sticky="nsew",padx=6,pady=6)
+            v=ttk.Label(box,text="—",font=("Microsoft YaHei UI",14,"bold"),foreground=self.colors["green"]);v.pack(anchor="w");self.report_labels[k]=v
         for c in range(2):grid.columnconfigure(c,weight=1)
         ttk.Label(self.month,text="说明：毛利率 = 商品毛利 ÷ 销售额；净利润 = 商品毛利 − 销售相关费用 − 本月登记经营费用。退货订单从销售报表剔除，退货记录保留。",foreground="#666",wraplength=950).pack(anchor="w",pady=8)
 
