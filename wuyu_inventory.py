@@ -755,7 +755,6 @@ class StoreDB:
           id INTEGER PRIMARY KEY AUTOINCREMENT, entry_date TEXT, entry_type TEXT, amount REAL,
           note TEXT
         );
-        """)
         CREATE TABLE IF NOT EXISTS inspection_reports(
           id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL UNIQUE,
           inspection_date TEXT, body_serial TEXT, lens_serial TEXT, grade TEXT,
@@ -772,7 +771,7 @@ class StoreDB:
           file_path TEXT NOT NULL, added_at TEXT,
           FOREIGN KEY(report_id) REFERENCES inspection_reports(id) ON DELETE CASCADE
         );
-
+        """)
         # 向旧版本平滑迁移：旧表已存在时补齐可能缺少的字段
         existing = {r["name"] for r in self.conn.execute("PRAGMA table_info(items)")}
         additions = {
