@@ -540,6 +540,17 @@ QR_DIR = ROOT / "商品二维码"
 def inspection_template(category, lens):
     """按机型类别生成检测项；默认全部未检测，不把未测项目视为正常。"""
     cat = (category or "").lower()
+    if "镜头" in cat:
+        groups = [
+          ("镜头检测", ["前组/后组霉斑", "镜片雾化", "镜片划痕/镀膜损伤",
+            "镜片脱胶/气泡/边缘发白", "光圈叶片开合与回弹", "光圈叶片油污",
+            "对焦环阻尼与行程", "光圈环档位与定位", "卡口/锁定机构",
+            "无限远合焦（需实际检查）", "滤镜螺纹/附件接口"]),
+          ("外观与附件", ["镜筒磕碰/划痕/掉漆", "铭牌/序列号", "前后盖及遮光罩",
+            "镜头与机身卡口匹配情况"])
+        ]
+        return [{"section": section, "item": item, "status": "未检测", "note": "", "method": ""}
+                for section, items in groups for item in items]
     is_medium = "中画幅" in cat or any(x in cat for x in ("rb67","rz67","645","67ii","哈苏"))
     is_rangefinder = "旁轴" in cat or "双反" in cat
     is_slr = "单反" in cat or is_medium
