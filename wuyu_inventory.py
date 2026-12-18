@@ -1,23 +1,22 @@
 # -*- coding: utf-8 -*-
-"""雾雨中古铺子 - 本地二手相机进销存。Python 标准库 Tkinter + SQLite。"""
-import csv
-import os
-import shutil
-import sqlite3
-import sys
-from datetime import date, datetime
+"""雾雨中古铺子 2.0：本地相机进销存、照片、二维码、退货、合伙分账和月报。"""
+import csv, os, shutil, sqlite3, sys, zipfile
 from pathlib import Path
+from datetime import date, datetime
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-APP_NAME = "雾雨中古铺子 · 本地进销存"
+APP_NAME = "雾雨中古铺子 2.0"
+CUTOFF = "2026-09-11"
 DB_NAME = "camera_inventory.db"
 
 def app_dir():
-    # EXE 模式下数据库放在 EXE 同目录；源码模式下放在脚本同目录
     return Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 
-DB_PATH = app_dir() / DB_NAME
+ROOT = app_dir()
+DB_PATH = ROOT / DB_NAME
+PHOTO_DIR = ROOT / "商品照片"
+QR_DIR = ROOT / "商品二维码"
 
 class StoreDB:
     def __init__(self):
@@ -35,261 +34,472 @@ class StoreDB:
           outbound_shipping REAL DEFAULT 0, aftersale_loss REAL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS expenses(
-          id INTEGER PRIMARY KEY AUTOINCREMENT, expense_date TEXT, category TEXT,
-          amount REAL, note TEXT
+          id INTEGER PRIMARY KEY AUTOINCREMENT, expense_date TEXT, category TEXT, amount REAL, note TEXT
+        );
+        CREATE TABLE IF NOT EXISTS product_photos(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, file_path TEXT NOT NULL,
+          added_at TEXT, FOREIGN KEY(item_id) REFERENCES items(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS sales_history(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, code TEXT, sale_date TEXT,
+          sale_price REAL, channel TEXT, direct_cost REAL, selling_cost REAL, profit REAL,
+          partner_ratio REAL DEFAULT 0, returned INTEGER DEFAULT 0, FOREIGN KEY(item_id) REFERENCES items(id)
+        );
+        CREATE TABLE IF NOT EXISTS returns(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, sale_history_id INTEGER,
+          return_date TEXT, reason TEXT, refund_amount REAL, note TEXT
+        );
+        CREATE TABLE IF NOT EXISTS capital_ledger(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, entry_date TEXT, entry_type TEXT, amount REAL,
+          note TEXT
         );
         """)
+        # 向旧版本平滑迁移：旧表已存在时补齐可能缺少的字段
+        existing = {r["name"] for r in self.conn.execute("PRAGMA table_info(items)")}
+        additions = {
+          "partner_ratio":"REAL DEFAULT 0", "funding":"TEXT", "sale_date":"TEXT",
+          "sale_price":"REAL DEFAULT 0", "channel":"TEXT", "platform_fee":"REAL DEFAULT 0",
+          "outbound_shipping":"REAL DEFAULT 0", "aftersale_loss":"REAL DEFAULT 0"
+        }
+        for name, typ in additions.items():
+            if name not in existing:
+                self.conn.execute(f"ALTER TABLE items ADD COLUMN {name} {typ}")
+        # 旧版已登记销售数据迁入销售历史，避免升级后月报丢失
+        self.conn.execute("""INSERT INTO sales_history(item_id,code,sale_date,sale_price,channel,direct_cost,
+          selling_cost,profit,partner_ratio,returned)
+          SELECT i.id,i.code,i.sale_date,i.sale_price,i.channel,
+          COALESCE(i.purchase_price,0)+COALESCE(i.repair_cost,0)+COALESCE(i.inbound_shipping,0)+COALESCE(i.other_cost,0),
+          COALESCE(i.platform_fee,0)+COALESCE(i.outbound_shipping,0)+COALESCE(i.aftersale_loss,0),
+          COALESCE(i.sale_price,0)-COALESCE(i.purchase_price,0)-COALESCE(i.repair_cost,0)-COALESCE(i.inbound_shipping,0)-COALESCE(i.other_cost,0)-COALESCE(i.platform_fee,0)-COALESCE(i.outbound_shipping,0)-COALESCE(i.aftersale_loss,0),
+          COALESCE(i.partner_ratio,0),0
+          FROM items i WHERE i.status='已售' AND i.sale_date IS NOT NULL
+          AND NOT EXISTS(SELECT 1 FROM sales_history h WHERE h.item_id=i.id)""")
+        # 合伙资金：首次升级时按此前约定登记二哥初始投资 20,000 元，只执行一次
+        if self.conn.execute("SELECT COUNT(*) FROM capital_ledger").fetchone()[0] == 0:
+            self.conn.execute("INSERT INTO capital_ledger(entry_date,entry_type,amount,note) VALUES(?,?,?,?)",
+                              (CUTOFF,"二哥投资本金",20000,"初始投资本金（可在合伙账目中核对/追加记录）"))
         self.conn.commit()
 
-    def close(self):
-        self.conn.close()
+    @staticmethod
+    def cost(r):
+        return sum(float(r[k] or 0) for k in ("purchase_price","repair_cost","inbound_shipping","other_cost"))
 
-    def all_items(self, keyword="", status="全部"):
-        sql = "SELECT * FROM items WHERE 1=1"
-        args = []
+    @staticmethod
+    def profit(r):
+        return float(r["sale_price"] or 0)-StoreDB.cost(r)-sum(float(r[k] or 0) for k in ("platform_fee","outbound_shipping","aftersale_loss"))
+
+    def next_code(self):
+        prefix = "WU-" + date.today().strftime("%Y%m%d") + "-"
+        row = self.conn.execute("SELECT code FROM items WHERE code LIKE ? ORDER BY code DESC LIMIT 1",(prefix+"%",)).fetchone()
+        n = int(row["code"].rsplit("-",1)[-1])+1 if row else 1
+        return prefix + f"{n:03d}"
+
+    def items(self, keyword="", status="全部"):
+        sql="SELECT * FROM items WHERE 1=1"; args=[]
         if keyword:
-            sql += " AND (code LIKE ? OR brand LIKE ? OR model LIKE ? OR lens LIKE ?)"
-            args += [f"%{keyword}%"] * 4
-        if status != "全部":
-            sql += " AND status=?"; args.append(status)
-        return self.conn.execute(sql + " ORDER BY id DESC", args).fetchall()
+            sql+=" AND (code LIKE ? OR brand LIKE ? OR model LIKE ? OR lens LIKE ?)"
+            args += [f"%{keyword}%"]*4
+        if status!="全部": sql+=" AND status=?"; args.append(status)
+        return self.conn.execute(sql+" ORDER BY id DESC",args).fetchall()
 
-    @staticmethod
-    def cost(x):
-        return sum(float(x[k] or 0) for k in ("purchase_price","repair_cost","inbound_shipping","other_cost"))
-
-    @staticmethod
-    def profit(x):
-        return float(x["sale_price"] or 0) - StoreDB.cost(x) - sum(float(x[k] or 0) for k in ("platform_fee","outbound_shipping","aftersale_loss"))
-
-    def add_item(self, d):
-        keys = list(d.keys())
-        self.conn.execute(f"INSERT INTO items({','.join(keys)}) VALUES({','.join('?' for _ in keys)})", [d[k] for k in keys])
+    def purchase(self, d, item_id=None):
+        if item_id:
+            keys=list(d)
+            self.conn.execute("UPDATE items SET "+",".join(k+"=?" for k in keys)+" WHERE id=?",[*[d[k] for k in keys],item_id])
+        else:
+            keys=list(d)
+            self.conn.execute(f"INSERT INTO items({','.join(keys)}) VALUES({','.join('?' for _ in keys)})",[d[k] for k in keys])
         self.conn.commit()
 
     def sell(self, item_id, d):
-        self.conn.execute("""UPDATE items SET status='已售', sale_date=?, sale_price=?, channel=?,
-          platform_fee=?, outbound_shipping=?, aftersale_loss=? WHERE id=? AND status='在库'""",
+        r=self.conn.execute("SELECT * FROM items WHERE id=?",(item_id,)).fetchone()
+        if not r or r["status"]!="在库": raise ValueError("该商品当前不是在库状态")
+        self.conn.execute("""UPDATE items SET status='已售',sale_date=?,sale_price=?,channel=?,
+          platform_fee=?,outbound_shipping=?,aftersale_loss=? WHERE id=?""",
           (d["sale_date"],d["sale_price"],d["channel"],d["platform_fee"],d["outbound_shipping"],d["aftersale_loss"],item_id))
+        updated=self.conn.execute("SELECT * FROM items WHERE id=?",(item_id,)).fetchone()
+        direct=self.cost(updated)
+        selling=d["platform_fee"]+d["outbound_shipping"]+d["aftersale_loss"]
+        p=self.profit(updated)
+        self.conn.execute("""INSERT INTO sales_history(item_id,code,sale_date,sale_price,channel,direct_cost,
+          selling_cost,profit,partner_ratio,returned) VALUES(?,?,?,?,?,?,?,?,?,0)""",
+          (item_id,r["code"],d["sale_date"],d["sale_price"],d["channel"],direct,selling,p,float(r["partner_ratio"] or 0)))
         self.conn.commit()
 
-    def add_expense(self, d):
-        self.conn.execute("INSERT INTO expenses(expense_date,category,amount,note) VALUES(?,?,?,?)",
-          (d["expense_date"],d["category"],d["amount"],d["note"]))
+    def edit_sale(self, item_id, d):
+        row=self.conn.execute("SELECT * FROM items WHERE id=?",(item_id,)).fetchone()
+        if not row or row["status"]!="已售": raise ValueError("请选择已售商品")
+        self.conn.execute("""UPDATE items SET sale_date=?,sale_price=?,channel=?,platform_fee=?,
+          outbound_shipping=?,aftersale_loss=? WHERE id=?""",
+          (d["sale_date"],d["sale_price"],d["channel"],d["platform_fee"],d["outbound_shipping"],d["aftersale_loss"],item_id))
+        hist=self.conn.execute("SELECT * FROM sales_history WHERE item_id=? AND returned=0 ORDER BY id DESC LIMIT 1",(item_id,)).fetchone()
+        if hist:
+            direct=self.cost(self.conn.execute("SELECT * FROM items WHERE id=?",(item_id,)).fetchone())
+            selling=d["platform_fee"]+d["outbound_shipping"]+d["aftersale_loss"]
+            self.conn.execute("""UPDATE sales_history SET sale_date=?,sale_price=?,channel=?,direct_cost=?,selling_cost=?,
+              profit=?,partner_ratio=? WHERE id=?""",
+              (d["sale_date"],d["sale_price"],d["channel"],direct,selling,d["sale_price"]-direct-selling,row["partner_ratio"] or 0,hist["id"]))
         self.conn.commit()
 
-    def stats(self):
-        rows = self.conn.execute("SELECT * FROM items").fetchall()
-        stock = [r for r in rows if r["status"] == "在库"]
-        sold = [r for r in rows if r["status"] == "已售"]
-        month = date.today().strftime("%Y-%m")
-        month_sold = [r for r in sold if (r["sale_date"] or "").startswith(month)]
-        expenses = self.conn.execute("SELECT COALESCE(SUM(amount),0) FROM expenses").fetchone()[0]
-        return {
-          "总商品":len(rows), "在库数量":len(stock), "已售数量":len(sold),
-          "库存成本":sum(self.cost(r) for r in stock),
-          "累计销售额":sum(float(r["sale_price"] or 0) for r in sold),
-          "已售商品毛利":sum(self.profit(r) for r in sold),
-          "本月销售额":sum(float(r["sale_price"] or 0) for r in month_sold),
-          "本月已售":len(month_sold), "累计费用":expenses
-        }
+    def return_item(self, item_id, return_date, reason, refund, note):
+        row=self.conn.execute("SELECT * FROM items WHERE id=?",(item_id,)).fetchone()
+        if not row or row["status"]!="已售": raise ValueError("只有已售商品可以办理退货")
+        hist=self.conn.execute("SELECT * FROM sales_history WHERE item_id=? AND returned=0 ORDER BY id DESC LIMIT 1",(item_id,)).fetchone()
+        self.conn.execute("INSERT INTO returns(item_id,sale_history_id,return_date,reason,refund_amount,note) VALUES(?,?,?,?,?,?)",
+                          (item_id,hist["id"] if hist else None,return_date,reason,refund,note))
+        if hist: self.conn.execute("UPDATE sales_history SET returned=1 WHERE id=?",(hist["id"],))
+        self.conn.execute("""UPDATE items SET status='在库',sale_date=NULL,sale_price=0,channel=NULL,
+          platform_fee=0,outbound_shipping=0,aftersale_loss=0 WHERE id=?""",(item_id,))
+        self.conn.commit()
+
+    def add_photo(self,item_id,path):
+        PHOTO_DIR.mkdir(exist_ok=True)
+        src=Path(path); dest=PHOTO_DIR/(f"{item_id}_{datetime.now():%Y%m%d%H%M%S}_{src.name}")
+        shutil.copy2(src,dest)
+        self.conn.execute("INSERT INTO product_photos(item_id,file_path,added_at) VALUES(?,?,?)",
+                          (item_id,str(dest),datetime.now().isoformat(timespec="seconds")))
+        self.conn.commit()
+
+    def report(self, month):
+        rows=self.conn.execute("SELECT * FROM sales_history WHERE returned=0 AND sale_date LIKE ?",(month+"%",)).fetchall()
+        revenue=sum(float(r["sale_price"] or 0) for r in rows)
+        direct=sum(float(r["direct_cost"] or 0) for r in rows)
+        selling=sum(float(r["selling_cost"] or 0) for r in rows)
+        gross=revenue-direct
+        expenses=float(self.conn.execute("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE expense_date LIKE ?",(month+"%",)).fetchone()[0])
+        net=gross-selling-expenses
+        partner=sum(float(r["profit"] or 0)*float(r["partner_ratio"] or 0)/100 for r in rows)
+        own=sum(float(r["profit"] or 0)-float(r["profit"] or 0)*float(r["partner_ratio"] or 0)/100 for r in rows)
+        return {"销售额":revenue,"商品成本":direct,"商品毛利":gross,"毛利率":gross/revenue*100 if revenue else 0,
+                "销售相关费用":selling,"经营费用":expenses,"净利润":net,"二哥应占商品利润":partner,"本人应占商品利润":own,"成交台数":len(rows)}
 
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title(APP_NAME); self.geometry("1180x760"); self.minsize(980,620)
-        self.db = StoreDB()
-        self.protocol("WM_DELETE_WINDOW", self.on_close)
-        self.style = ttk.Style(self)
-        try: self.style.theme_use("vista")
+        self.title(APP_NAME); self.geometry("1320x820"); self.minsize(1080,680)
+        self.db=StoreDB(); self.selected_id=None
+        try: ttk.Style(self).theme_use("vista")
         except tk.TclError: pass
-        self.build()
-        self.refresh_all()
+        self.protocol("WM_DELETE_WINDOW",self.close)
+        self.build(); self.refresh()
 
     def build(self):
-        head = ttk.Frame(self, padding=(14,10)); head.pack(fill="x")
-        ttk.Label(head,text="雾雨中古铺子",font=("Microsoft YaHei UI",18,"bold")).pack(side="left")
-        ttk.Label(head,text="  二手胶片相机 · 本地进销存",foreground="#666").pack(side="left",pady=(7,0))
-        ttk.Label(head,text=f"数据库：{DB_PATH.name}",foreground="#777").pack(side="right",pady=(7,0))
-        self.tabs = ttk.Notebook(self); self.tabs.pack(fill="both",expand=True,padx=12,pady=(0,12))
-        self.home = ttk.Frame(self.tabs,padding=12); self.tabs.add(self.home,text="经营看板")
-        self.stock = ttk.Frame(self.tabs,padding=12); self.tabs.add(self.stock,text="库存管理")
-        self.buy = ttk.Frame(self.tabs,padding=12); self.tabs.add(self.buy,text="采购入库")
-        self.exp = ttk.Frame(self.tabs,padding=12); self.tabs.add(self.exp,text="费用记录")
-        self.build_home(); self.build_stock(); self.build_buy(); self.build_exp()
+        top=ttk.Frame(self,padding=10); top.pack(fill="x")
+        ttk.Label(top,text="雾雨中古铺子 2.0",font=("Microsoft YaHei UI",18,"bold")).pack(side="left")
+        ttk.Label(top,text="  本地数据 · 照片管理 · 二维码 · 合伙分账",foreground="#666").pack(side="left",pady=7)
+        self.tabs=ttk.Notebook(self); self.tabs.pack(fill="both",expand=True,padx=10,pady=(0,10))
+        self.home=ttk.Frame(self.tabs,padding=12); self.tabs.add(self.home,text="经营看板")
+        self.stock=ttk.Frame(self.tabs,padding=10); self.tabs.add(self.stock,text="商品与照片")
+        self.buy=ttk.Frame(self.tabs,padding=12); self.tabs.add(self.buy,text="采购入库")
+        self.month=ttk.Frame(self.tabs,padding=12); self.tabs.add(self.month,text="月度报表")
+        self.partner=ttk.Frame(self.tabs,padding=12); self.tabs.add(self.partner,text="二哥投资与分账")
+        self.build_home(); self.build_stock(); self.build_buy(); self.build_month(); self.build_partner()
 
     def build_home(self):
-        self.cards = ttk.Frame(self.home); self.cards.pack(fill="x")
-        self.stat_labels={}
-        for i, name in enumerate(["总商品","在库数量","已售数量","库存成本","累计销售额","已售商品毛利","本月销售额","本月已售","累计费用"]):
-            f=ttk.LabelFrame(self.cards,text=name,padding=12); f.grid(row=i//3,column=i%3,sticky="nsew",padx=5,pady=5)
-            v=ttk.Label(f,text="—",font=("Microsoft YaHei UI",16,"bold")); v.pack()
-            self.stat_labels[name]=v
+        self.cards=ttk.Frame(self.home); self.cards.pack(fill="x")
+        self.stat={}
+        for i,k in enumerate(["商品总数","在库数量","已售数量","库存成本","累计销售额","累计商品毛利","本月销售额","本月净利润","二哥投资余额"]):
+            f=ttk.LabelFrame(self.cards,text=k,padding=12); f.grid(row=i//3,column=i%3,sticky="nsew",padx=5,pady=5)
+            v=ttk.Label(f,text="—",font=("Microsoft YaHei UI",15,"bold")); v.pack(); self.stat[k]=v
         for c in range(3): self.cards.columnconfigure(c,weight=1)
         bar=ttk.Frame(self.home); bar.pack(fill="x",pady=12)
-        ttk.Button(bar,text="刷新数据",command=self.refresh_all).pack(side="left",padx=4)
-        ttk.Button(bar,text="备份数据库",command=self.backup).pack(side="left",padx=4)
-        ttk.Button(bar,text="导出全部商品 CSV",command=self.export_csv).pack(side="left",padx=4)
-        ttk.Label(self.home,text="利润口径：售价 − 采购价 − 整理维修 − 入库运费 − 其他成本 − 平台费 − 出库运费 − 售后损失。未扣除房租、人工、税费等固定经营费用。",
-          wraplength=1000,foreground="#666").pack(anchor="w",pady=8)
-        ttk.Label(self.home,text="提示：请定期备份 camera_inventory.db；数据库默认保存在软件 EXE 同一文件夹。",foreground="#8a5a00").pack(anchor="w")
+        ttk.Button(bar,text="刷新",command=self.refresh).pack(side="left",padx=4)
+        ttk.Button(bar,text="备份数据库和照片",command=self.backup).pack(side="left",padx=4)
+        ttk.Button(bar,text="导出商品 CSV",command=self.export_csv).pack(side="left",padx=4)
+        ttk.Label(self.home,text="月度净利润 = 商品毛利 − 销售相关费用 − 已登记经营费用。未登记费用、税费及人工不会自动计入。",foreground="#666").pack(anchor="w",pady=8)
+        ttk.Label(self.home,text="提示：请定期备份。照片保存在软件目录下的“商品照片”文件夹；二维码保存在“商品二维码”文件夹。",foreground="#8a5a00").pack(anchor="w")
 
     def build_stock(self):
-        top=ttk.Frame(self.stock); top.pack(fill="x",pady=(0,8))
-        ttk.Label(top,text="搜索").pack(side="left")
-        self.search_var=tk.StringVar(); e=ttk.Entry(top,textvariable=self.search_var,width=26); e.pack(side="left",padx=5)
-        e.bind("<Return>",lambda _ : self.refresh_stock())
-        ttk.Label(top,text="状态").pack(side="left",padx=(10,2))
-        self.status_var=tk.StringVar(value="全部")
-        cb=ttk.Combobox(top,textvariable=self.status_var,values=["全部","在库","已售"],state="readonly",width=10); cb.pack(side="left")
+        bar=ttk.Frame(self.stock); bar.pack(fill="x",pady=(0,8))
+        ttk.Label(bar,text="搜索").pack(side="left")
+        self.search=tk.StringVar(); e=ttk.Entry(bar,textvariable=self.search,width=25); e.pack(side="left",padx=5); e.bind("<Return>",lambda _ : self.refresh_stock())
+        self.filter=tk.StringVar(value="全部"); cb=ttk.Combobox(bar,textvariable=self.filter,values=["全部","在库","已售"],state="readonly",width=9); cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>",lambda _ : self.refresh_stock())
-        ttk.Button(top,text="查询",command=self.refresh_stock).pack(side="left",padx=5)
-        ttk.Button(top,text="登记销售",command=self.sell_selected).pack(side="right",padx=4)
+        ttk.Button(bar,text="查询",command=self.refresh_stock).pack(side="left",padx=5)
+        ttk.Button(bar,text="修改采购",command=self.edit_purchase).pack(side="right",padx=3)
+        ttk.Button(bar,text="登记/修改销售",command=self.sale_dialog).pack(side="right",padx=3)
+        ttk.Button(bar,text="办理退货",command=self.return_dialog).pack(side="right",padx=3)
+        ttk.Button(bar,text="添加实物照片",command=self.add_photos).pack(side="right",padx=3)
+        ttk.Button(bar,text="生成商品二维码",command=self.make_qr).pack(side="right",padx=3)
         cols=("code","brand","model","category","lens","condition","purchase_date","cost","status","age","sale_price","profit")
-        self.tree=ttk.Treeview(self.stock,columns=cols,show="headings",height=22)
-        names=["商品编号","品牌","机型","类型","镜头","成色","采购日期","总成本","状态","库龄","售价","利润"]
-        widths=[120,80,130,85,120,70,95,90,65,65,85,90]
-        for c,n,w in zip(cols,names,widths):
-            self.tree.heading(c,text=n); self.tree.column(c,width=w,anchor="center")
-        ys=ttk.Scrollbar(self.stock,orient="vertical",command=self.tree.yview); self.tree.configure(yscrollcommand=ys.set)
-        self.tree.pack(side="left",fill="both",expand=True); ys.pack(side="right",fill="y")
-        self.tree.bind("<Double-1>",lambda _ : self.sell_selected())
+        self.tree=ttk.Treeview(self.stock,columns=cols,show="headings",height=20)
+        labels=["商品编号","品牌","机型","类型","镜头","成色","采购日期","总成本","状态","库龄","售价","利润"]
+        widths=[140,75,130,85,115,70,95,90,65,60,85,85]
+        for c,l,w in zip(cols,labels,widths): self.tree.heading(c,text=l); self.tree.column(c,width=w,anchor="center")
+        self.tree.pack(fill="both",expand=True); self.tree.bind("<<TreeviewSelect>>",self.on_select); self.tree.bind("<Double-1>",lambda _ : self.view_photos())
+        foot=ttk.Frame(self.stock); foot.pack(fill="x",pady=5)
+        ttk.Button(foot,text="查看商品照片",command=self.view_photos).pack(side="left")
+        ttk.Label(foot,text="选择商品后可修改采购/销售、添加照片、生成二维码；双击商品可查看照片。",foreground="#666").pack(side="left",padx=10)
 
     def build_buy(self):
-        self.buy_vars={}
-        fields=[
-          ("商品编号","code",""),("品牌","brand",""),("机型（必填）","model",""),("类型","category","35mm单反"),
+        self.vars={}
+        fields=[("商品编号（自动生成）","code",""),("品牌","brand",""),("机型（必填）","model",""),("类型","category","35mm单反"),
           ("镜头","lens",""),("成色","condition",""),("检测情况","test_note",""),("货源","source",""),
-          ("采购日期","purchase_date",date.today().isoformat()),("采购价","purchase_price","0"),
-          ("维修整理费","repair_cost","0"),("入库运费","inbound_shipping","0"),("其他成本","other_cost","0"),
-          ("资金来源","funding","自有资金"),("合伙人分成比例（%）","partner_ratio","0"),("备注","note","")]
-        form=ttk.Frame(self.buy); form.pack(fill="x",anchor="n")
+          ("采购日期","purchase_date",date.today().isoformat()),("采购价","purchase_price","0"),("维修整理费","repair_cost","0"),
+          ("入库运费","inbound_shipping","0"),("其他成本","other_cost","0"),("资金来源","funding","合伙资金"),
+          ("二哥利润分成比例（%）","partner_ratio","40"),("备注","note","")]
+        f=ttk.Frame(self.buy); f.pack(anchor="nw")
         for i,(label,key,default) in enumerate(fields):
-            r=i//2; c=(i%2)*2
-            ttk.Label(form,text=label).grid(row=r,column=c,sticky="e",padx=8,pady=7)
-            v=tk.StringVar(value=default); self.buy_vars[key]=v
-            ttk.Entry(form,textvariable=v,width=38).grid(row=r,column=c+1,sticky="w",padx=5,pady=7)
-        ttk.Button(form,text="确认采购入库",command=self.add_purchase).grid(row=8,column=1,sticky="w",padx=5,pady=16)
-        ttk.Label(form,text="商品编号建议：WU-2027-001。每台商品使用唯一编号，销售时系统自动关联采购成本。",foreground="#666").grid(row=9,column=0,columnspan=4,sticky="w",padx=8)
+            r=i//2;c=(i%2)*2
+            ttk.Label(f,text=label).grid(row=r,column=c,sticky="e",padx=8,pady=6)
+            v=tk.StringVar(value=default); self.vars[key]=v
+            if key=="funding": ttk.Combobox(f,textvariable=v,values=["合伙资金","本人自有资金","其他"],width=35).grid(row=r,column=c+1,sticky="w",padx=5,pady=6)
+            else: ttk.Entry(f,textvariable=v,width=38).grid(row=r,column=c+1,sticky="w",padx=5,pady=6)
+        ttk.Button(f,text="生成编号",command=self.fill_code).grid(row=8,column=3,sticky="w",padx=5)
+        ttk.Button(f,text="确认采购入库",command=self.add_purchase).grid(row=9,column=1,sticky="w",padx=5,pady=14)
+        ttk.Label(f,text=f"分账规则：采购日期早于 {CUTOFF} 的商品按个人商品记录；此后合伙资金商品默认二哥 40%、本人 60%。可按实际资金来源调整。",foreground="#666").grid(row=10,column=0,columnspan=4,sticky="w",padx=8)
 
-    def build_exp(self):
-        f=ttk.Frame(self.exp); f.pack(anchor="nw")
-        self.exp_vars={}
-        for i,(label,key,val) in enumerate([("日期","expense_date",date.today().isoformat()),("费用类别","category","维修/平台/推广/办公"),("金额","amount","0"),("备注","note","")]):
-            ttk.Label(f,text=label).grid(row=i,column=0,sticky="e",padx=8,pady=8)
-            v=tk.StringVar(value=val); self.exp_vars[key]=v
-            ttk.Entry(f,textvariable=v,width=42).grid(row=i,column=1,sticky="w",padx=5,pady=8)
-        ttk.Button(f,text="保存费用",command=self.add_expense).grid(row=4,column=1,sticky="w",pady=12)
-        self.exp_tree=ttk.Treeview(self.exp,columns=("date","category","amount","note"),show="headings",height=14)
-        for c,n,w in [("date","日期",120),("category","类别",180),("amount","金额",120),("note","备注",420)]:
-            self.exp_tree.heading(c,text=n); self.exp_tree.column(c,width=w)
-        self.exp_tree.pack(fill="both",expand=True,pady=12)
+    def build_month(self):
+        f=ttk.Frame(self.month); f.pack(fill="x",pady=8)
+        ttk.Label(f,text="月份（YYYY-MM）").pack(side="left")
+        self.month_var=tk.StringVar(value=date.today().strftime("%Y-%m"))
+        ttk.Entry(f,textvariable=self.month_var,width=14).pack(side="left",padx=6)
+        ttk.Button(f,text="生成报表",command=self.refresh_month).pack(side="left")
+        self.report_labels={}
+        grid=ttk.Frame(self.month); grid.pack(fill="x",pady=12)
+        keys=["销售额","商品成本","商品毛利","毛利率","销售相关费用","经营费用","净利润","二哥应占商品利润","本人应占商品利润","成交台数"]
+        for i,k in enumerate(keys):
+            box=ttk.LabelFrame(grid,text=k,padding=12); box.grid(row=i//2,column=i%2,sticky="nsew",padx=5,pady=5)
+            v=ttk.Label(box,text="—",font=("Microsoft YaHei UI",13,"bold"));v.pack();self.report_labels[k]=v
+        for c in range(2):grid.columnconfigure(c,weight=1)
+        ttk.Label(self.month,text="说明：毛利率 = 商品毛利 ÷ 销售额；净利润 = 商品毛利 − 销售相关费用 − 本月登记经营费用。退货订单从销售报表剔除，退货记录保留。",foreground="#666",wraplength=950).pack(anchor="w",pady=8)
 
-    def num(self,key,vars_):
-        try: return float(vars_[key].get().strip() or 0)
-        except ValueError: raise ValueError(f"{key} 必须填写数字")
+    def build_partner(self):
+        f=ttk.Frame(self.partner);f.pack(fill="x",pady=6)
+        self.cap_date=tk.StringVar(value=date.today().isoformat());self.cap_type=tk.StringVar(value="二哥追加投资")
+        self.cap_amount=tk.StringVar(value="0");self.cap_note=tk.StringVar()
+        for i,(lab,var) in enumerate([("日期",self.cap_date),("类型",self.cap_type),("金额",self.cap_amount),("备注",self.cap_note)]):
+            ttk.Label(f,text=lab).grid(row=0,column=i*2,sticky="e",padx=4)
+            if lab=="类型": ttk.Combobox(f,textvariable=var,values=["二哥追加投资","退还投资本金","已支付二哥分红","已支付本人分红"],width=18).grid(row=0,column=i*2+1,padx=4)
+            else: ttk.Entry(f,textvariable=var,width=17).grid(row=0,column=i*2+1,padx=4)
+        ttk.Button(f,text="登记资金变动",command=self.add_capital).grid(row=1,column=1,pady=10)
+        self.cap_summary=ttk.Label(self.partner,text="",font=("Microsoft YaHei UI",12,"bold"));self.cap_summary.pack(anchor="w",pady=6)
+        self.cap_tree=ttk.Treeview(self.partner,columns=("date","type","amount","note"),show="headings",height=14)
+        for c,l,w in [("date","日期",130),("type","类型",180),("amount","金额",130),("note","备注",500)]:
+            self.cap_tree.heading(c,text=l);self.cap_tree.column(c,width=w)
+        self.cap_tree.pack(fill="both",expand=True,pady=8)
+        ttk.Label(self.partner,text="分账说明：商品销售后，按该商品采购记录中的二哥分成比例计算商品实际利润；个人采购商品比例为 0%。负利润也按相同比例承担。资金变动表只记录本金及实际分红支付，不会自动转账。",foreground="#666",wraplength=1050).pack(anchor="w",pady=6)
+
+    def fill_code(self):
+        self.vars["code"].set(self.db.next_code())
+
+    def get_selected(self):
+        sel=self.tree.selection()
+        if not sel: messagebox.showwarning("提示","请先选择商品"); return None
+        self.selected_id=int(sel[0]);return self.selected_id
+
+    def on_select(self,_):
+        sel=self.tree.selection()
+        if sel:self.selected_id=int(sel[0])
 
     def add_purchase(self):
         try:
-            v=self.buy_vars
-            code=v["code"].get().strip() or f"WU-{datetime.now():%Y%m%d-%H%M%S}"
-            model=v["model"].get().strip()
+            v=self.vars; model=v["model"].get().strip()
             if not model: raise ValueError("请填写机型")
+            pdate=v["purchase_date"].get().strip()
+            ratio=float(v["partner_ratio"].get() or 0)
+            if pdate < CUTOFF or v["funding"].get()=="本人自有资金": ratio=0
+            elif v["funding"].get()=="合伙资金" and ratio==0: ratio=40
+            if not 0<=ratio<=100: raise ValueError("二哥分成比例应为 0–100")
+            code=v["code"].get().strip() or self.db.next_code()
             d={k:v[k].get().strip() for k in ("brand","model","category","lens","condition","test_note","source","purchase_date","funding","note")}
-            d.update(code=code,purchase_price=self.num("purchase_price",v),repair_cost=self.num("repair_cost",v),
-              inbound_shipping=self.num("inbound_shipping",v),other_cost=self.num("other_cost",v),partner_ratio=self.num("partner_ratio",v))
+            d.update(code=code,partner_ratio=ratio)
+            for k in ("purchase_price","repair_cost","inbound_shipping","other_cost"): d[k]=float(v[k].get() or 0)
             if min(d["purchase_price"],d["repair_cost"],d["inbound_shipping"],d["other_cost"])<0: raise ValueError("成本不能为负数")
-            if not 0<=d["partner_ratio"]<=100: raise ValueError("分成比例应为 0–100")
-            self.db.add_item(d)
-            messagebox.showinfo("成功",f"商品 {code} 已入库")
-            self.refresh_all()
-        except sqlite3.IntegrityError: messagebox.showerror("编号重复","商品编号已存在，请更换编号。")
-        except Exception as e: messagebox.showerror("无法入库",str(e))
+            self.db.purchase(d);messagebox.showinfo("入库成功",f"商品编号：{code}\n二哥分成比例：{ratio:.0f}%")
+            self.vars["code"].set("");self.vars["model"].set("");self.refresh()
+        except sqlite3.IntegrityError:messagebox.showerror("编号重复","商品编号已存在，请重新生成。")
+        except Exception as e:messagebox.showerror("入库失败",str(e))
 
-    def selected_item(self):
-        sel=self.tree.selection()
-        if not sel: messagebox.showwarning("提示","请先在库存列表中选择一台相机"); return None
-        return int(sel[0])
-
-    def sell_selected(self):
-        iid=self.selected_item()
-        if iid is None: return
-        row=self.db.conn.execute("SELECT * FROM items WHERE id=?",(iid,)).fetchone()
-        if row["status"]!="在库": messagebox.showwarning("提示","该商品已经登记销售"); return
-        win=tk.Toplevel(self); win.title("登记销售"); win.resizable(False,False); win.transient(self); win.grab_set()
-        ttk.Label(win,text=f"{row['code']}  ·  {row['brand'] or ''} {row['model']}",font=("Microsoft YaHei UI",11,"bold")).grid(row=0,column=0,columnspan=2,padx=14,pady=12)
-        vs={}
-        fields=[("销售日期","sale_date",date.today().isoformat()),("实际售价","sale_price","0"),("销售渠道","channel","闲鱼"),("平台费用","platform_fee","0"),("出库运费","outbound_shipping","0"),("售后损失","aftersale_loss","0")]
-        for i,(lab,key,val) in enumerate(fields,1):
-            ttk.Label(win,text=lab).grid(row=i,column=0,sticky="e",padx=8,pady=6)
-            vs[key]=tk.StringVar(value=val); ttk.Entry(win,textvariable=vs[key],width=28).grid(row=i,column=1,padx=8,pady=6)
+    def edit_purchase(self):
+        iid=self.get_selected()
+        if iid is None:return
+        r=self.db.conn.execute("SELECT * FROM items WHERE id=?",(iid,)).fetchone()
+        win=tk.Toplevel(self);win.title("修改采购记录");win.resizable(False,False);win.transient(self);win.grab_set()
+        fields=[("商品编号","code"),("品牌","brand"),("机型","model"),("类型","category"),("镜头","lens"),("成色","condition"),
+          ("检测情况","test_note"),("货源","source"),("采购日期","purchase_date"),("采购价","purchase_price"),
+          ("维修整理费","repair_cost"),("入库运费","inbound_shipping"),("其他成本","other_cost"),("资金来源","funding"),
+          ("二哥分成比例%","partner_ratio"),("备注","note")]
+        vv={}
+        for i,(lab,key) in enumerate(fields):
+            ttk.Label(win,text=lab).grid(row=i,column=0,sticky="e",padx=6,pady=4)
+            vv[key]=tk.StringVar(value=str(r[key] or ""))
+            ttk.Entry(win,textvariable=vv[key],width=34).grid(row=i,column=1,padx=6,pady=4)
         def save():
             try:
-                d={"sale_date":vs["sale_date"].get().strip(),"channel":vs["channel"].get().strip()}
-                for k in ("sale_price","platform_fee","outbound_shipping","aftersale_loss"):
-                    d[k]=float(vs[k].get().strip() or 0)
-                if d["sale_price"]<=0: raise ValueError("实际售价必须大于 0")
-                if min(d["platform_fee"],d["outbound_shipping"],d["aftersale_loss"])<0: raise ValueError("费用不能为负数")
-                self.db.sell(iid,d); win.destroy(); self.refresh_all()
-                messagebox.showinfo("销售已登记",f"本台商品实际利润：¥{self.db.profit(self.db.conn.execute('SELECT * FROM items WHERE id=?',(iid,)).fetchone()):,.2f}")
-            except Exception as e: messagebox.showerror("保存失败",str(e))
-        ttk.Button(win,text="确认销售",command=save).grid(row=7,column=1,sticky="e",padx=8,pady=12)
+                d={k:vv[k].get().strip() for _,k in fields}
+                for k in ("purchase_price","repair_cost","inbound_shipping","other_cost","partner_ratio"):d[k]=float(d[k] or 0)
+                if d["purchase_date"]<CUTOFF or d["funding"]=="本人自有资金":d["partner_ratio"]=0
+                self.db.purchase(d,iid);win.destroy();self.refresh()
+            except Exception as e:messagebox.showerror("修改失败",str(e))
+        ttk.Button(win,text="保存修改",command=save).grid(row=len(fields),column=1,sticky="e",pady=10)
 
-    def add_expense(self):
+    def sale_dialog(self):
+        iid=self.get_selected()
+        if iid is None:return
+        r=self.db.conn.execute("SELECT * FROM items WHERE id=?",(iid,)).fetchone()
+        if r["status"]=="在库": title="登记销售"; defaults={"sale_date":date.today().isoformat(),"sale_price":"0","channel":"闲鱼","platform_fee":"0","outbound_shipping":"0","aftersale_loss":"0"}
+        else: title="修改销售记录"; defaults={k:str(r[k] or "") for k in ("sale_date","sale_price","channel","platform_fee","outbound_shipping","aftersale_loss")}
+        win=tk.Toplevel(self);win.title(title);win.resizable(False,False);win.transient(self);win.grab_set()
+        ttk.Label(win,text=f"{r['code']} · {r['brand'] or ''} {r['model']}").grid(row=0,column=0,columnspan=2,padx=10,pady=10)
+        vv={}
+        for i,(lab,key) in enumerate([("销售日期","sale_date"),("实际售价","sale_price"),("销售渠道","channel"),("平台费用","platform_fee"),("出库运费","outbound_shipping"),("售后损失","aftersale_loss")],1):
+            ttk.Label(win,text=lab).grid(row=i,column=0,sticky="e",padx=8,pady=5)
+            vv[key]=tk.StringVar(value=defaults[key]);ttk.Entry(win,textvariable=vv[key],width=28).grid(row=i,column=1,padx=8,pady=5)
+        def save():
+            try:
+                d={"sale_date":vv["sale_date"].get().strip(),"channel":vv["channel"].get().strip()}
+                for k in ("sale_price","platform_fee","outbound_shipping","aftersale_loss"):d[k]=float(vv[k].get() or 0)
+                if d["sale_price"]<=0:raise ValueError("售价必须大于 0")
+                if min(d["platform_fee"],d["outbound_shipping"],d["aftersale_loss"])<0:raise ValueError("费用不能为负")
+                if r["status"]=="在库":self.db.sell(iid,d)
+                else:self.db.edit_sale(iid,d)
+                win.destroy();self.refresh()
+            except Exception as e:messagebox.showerror("保存失败",str(e))
+        ttk.Button(win,text="保存",command=save).grid(row=7,column=1,sticky="e",padx=8,pady=10)
+
+    def return_dialog(self):
+        iid=self.get_selected()
+        if iid is None:return
+        r=self.db.conn.execute("SELECT * FROM items WHERE id=?",(iid,)).fetchone()
+        if r["status"]!="已售":messagebox.showwarning("提示","只有已售商品可以办理退货");return
+        win=tk.Toplevel(self);win.title("办理退货");win.resizable(False,False);win.transient(self);win.grab_set()
+        vals={}
+        for i,(lab,key,default) in enumerate([("退货日期","date",date.today().isoformat()),("退货原因","reason","买家退货"),("退款金额","refund",str(r["sale_price"] or 0)),("备注","note","")]):
+            ttk.Label(win,text=lab).grid(row=i,column=0,sticky="e",padx=8,pady=6)
+            vals[key]=tk.StringVar(value=default);ttk.Entry(win,textvariable=vals[key],width=32).grid(row=i,column=1,padx=8,pady=6)
+        def save():
+            try:
+                refund=float(vals["refund"].get() or 0)
+                if refund<0:raise ValueError("退款金额不能为负")
+                if not messagebox.askyesno("确认退货", "退货后商品将恢复为在库，原销售记录会保留并从销售报表剔除。继续吗？"):return
+                self.db.return_item(iid,vals["date"].get().strip(),vals["reason"].get().strip(),refund,vals["note"].get().strip())
+                win.destroy();self.refresh()
+            except Exception as e:messagebox.showerror("退货失败",str(e))
+        ttk.Button(win,text="确认退货",command=save).grid(row=4,column=1,sticky="e",pady=10)
+
+    def add_photos(self):
+        iid=self.get_selected()
+        if iid is None:return
+        paths=filedialog.askopenfilenames(title="选择商品实物照片",filetypes=[("图片","*.jpg *.jpeg *.png *.webp *.bmp"),("所有文件","*.*")])
+        if not paths:return
         try:
-            v=self.exp_vars; amount=float(v["amount"].get().strip() or 0)
-            if amount<0: raise ValueError("金额不能为负数")
-            self.db.add_expense({k:v[k].get().strip() for k in ("expense_date","category","note")} | {"amount":amount})
-            self.exp_vars["amount"].set("0"); self.exp_vars["note"].set("")
-            self.refresh_all()
-        except Exception as e: messagebox.showerror("保存失败",str(e))
+            for p in paths:self.db.add_photo(iid,p)
+            messagebox.showinfo("完成",f"已添加 {len(paths)} 张照片");self.view_photos()
+        except Exception as e:messagebox.showerror("照片添加失败",str(e))
 
+    def view_photos(self):
+        iid=self.get_selected()
+        if iid is None:return
+        rows=self.db.conn.execute("SELECT * FROM product_photos WHERE item_id=? ORDER BY id",(iid,)).fetchall()
+        if not rows:messagebox.showinfo("照片","该商品尚未添加照片");return
+        win=tk.Toplevel(self);win.title("商品实物照片");win.geometry("620x420")
+        lb=tk.Listbox(win,width=90,height=18);lb.pack(fill="both",expand=True,padx=10,pady=10)
+        for r in rows:lb.insert("end",r["file_path"])
+        def open_file():
+            if not lb.curselection():return
+            p=lb.get(lb.curselection()[0])
+            if Path(p).exists():
+                if sys.platform.startswith("win"):os.startfile(p)
+                else:messagebox.showinfo("照片路径",p)
+            else:messagebox.showwarning("照片缺失","文件不存在，请检查照片文件夹。")
+        ttk.Button(win,text="打开选中照片",command=open_file).pack(pady=8)
+
+    def make_qr(self):
+        iid=self.get_selected()
+        if iid is None:return
+        r=self.db.conn.execute("SELECT * FROM items WHERE id=?",(iid,)).fetchone()
+        try:
+            import qrcode
+            QR_DIR.mkdir(exist_ok=True)
+            path=QR_DIR/(r["code"]+".png")
+            qrcode.make(f"雾雨中古铺子|商品编号:{r['code']}|机型:{r['brand'] or ''} {r['model']}").save(path)
+            if sys.platform.startswith("win"):os.startfile(path)
+            messagebox.showinfo("二维码已生成",f"商品二维码已保存：\n{path}\n扫码内容为商品编号和机型。")
+        except ImportError:messagebox.showerror("缺少组件","二维码组件未安装。请重新下载 2.0 版本，或联系维护者重新编译。")
+        except Exception as e:messagebox.showerror("生成失败",str(e))
+
+    def add_capital(self):
+        try:
+            amount=float(self.cap_amount.get() or 0)
+            if amount<=0:raise ValueError("金额必须大于 0")
+            self.db.conn.execute("INSERT INTO capital_ledger(entry_date,entry_type,amount,note) VALUES(?,?,?,?)",
+                (self.cap_date.get().strip(),self.cap_type.get(),amount,self.cap_note.get().strip()))
+            self.db.conn.commit();self.cap_amount.set("0");self.cap_note.set("");self.refresh_partner()
+        except Exception as e:messagebox.showerror("登记失败",str(e))
+
+    def refresh_partner(self):
+        for x in self.cap_tree.get_children():self.cap_tree.delete(x)
+        rows=self.db.conn.execute("SELECT * FROM capital_ledger ORDER BY id DESC").fetchall()
+        signed=0
+        for r in rows:
+            sign=-1 if r["entry_type"] in ("退还投资本金","已支付二哥分红") else 1
+            signed += sign*float(r["amount"] or 0)
+            self.cap_tree.insert("","end",values=(r["entry_date"],r["entry_type"],f"{r['amount']:.2f}",r["note"]))
+        self.cap_summary.config(text=f"二哥投资及资金余额参考：¥{signed:,.2f}（投资/追加 − 退还本金 − 已支付二哥分红；不是银行账户实时余额）")
+
+    def refresh_month(self):
+        month=self.month_var.get().strip()
+        if len(month)!=7 or month[4]!="-":messagebox.showerror("月份格式","请输入 YYYY-MM，例如 2026-12");return
+        try:r=self.db.report(month)
+        except Exception as e:messagebox.showerror("报表失败",str(e));return
+        for k,v in r.items():
+            self.report_labels[k].config(text=(f"{v:.2f}%" if k=="毛利率" else f"¥{v:,.2f}" if k!="成交台数" else str(v)))
     def refresh_stock(self):
-        for x in self.tree.get_children(): self.tree.delete(x)
-        for r in self.db.all_items(self.search_var.get().strip(),self.status_var.get()):
+        for x in self.tree.get_children():self.tree.delete(x)
+        for r in self.db.items(self.search.get().strip(),self.filter.get()):
             age=""
             if r["status"]=="在库" and r["purchase_date"]:
-                try: age=max(0,(date.today()-date.fromisoformat(r["purchase_date"][:10])).days)
-                except ValueError: pass
-            self.tree.insert("", "end", iid=str(r["id"]), values=(r["code"],r["brand"],r["model"],r["category"],r["lens"],r["condition"],r["purchase_date"],f"{self.db.cost(r):.2f}",r["status"],age,r["sale_price"] or "",f"{self.db.profit(r):.2f}" if r["status"]=="已售" else ""))
-        # 库龄颜色提醒
+                try:age=max(0,(date.today()-date.fromisoformat(r["purchase_date"][:10])).days)
+                except:pass
+            self.tree.insert("","end",iid=str(r["id"]),values=(r["code"],r["brand"],r["model"],r["category"],r["lens"],r["condition"],r["purchase_date"],f"{self.db.cost(r):.2f}",r["status"],age,r["sale_price"] or "",f"{self.db.profit(r):.2f}" if r["status"]=="已售" else ""))
         for iid in self.tree.get_children():
-            vals=self.tree.item(iid,"values")
-            try: age=int(vals[9])
-            except: continue
-            if age>=60: self.tree.item(iid,tags=("old60",))
-            elif age>=45: self.tree.item(iid,tags=("old45",))
-        self.tree.tag_configure("old60",foreground="#c0392b")
-        self.tree.tag_configure("old45",foreground="#b9770e")
+            try:
+                age=int(self.tree.item(iid,"values")[9])
+                if age>=60:self.tree.item(iid,tags=("old60",))
+                elif age>=45:self.tree.item(iid,tags=("old45",))
+            except:pass
+        self.tree.tag_configure("old60",foreground="#c0392b");self.tree.tag_configure("old45",foreground="#b9770e")
 
-    def refresh_all(self):
-        s=self.db.stats()
-        for k,v in s.items():
-            self.stat_labels[k].config(text=(f"¥{v:,.2f}" if k in ("库存成本","累计销售额","已售商品毛利","本月销售额","累计费用") else str(v)))
-        self.refresh_stock()
-        if hasattr(self,"exp_tree"):
-            for x in self.exp_tree.get_children(): self.exp_tree.delete(x)
-            for r in self.db.conn.execute("SELECT * FROM expenses ORDER BY id DESC LIMIT 200"):
-                self.exp_tree.insert("","end",values=(r["expense_date"],r["category"],f"{r['amount']:.2f}",r["note"]))
+    def refresh(self):
+        rows=self.db.conn.execute("SELECT * FROM items").fetchall()
+        stock=[r for r in rows if r["status"]=="在库"];sold=[r for r in rows if r["status"]=="已售"]
+        today=date.today().strftime("%Y-%m")
+        rep=self.db.report(today)
+        capital=self.db.conn.execute("SELECT COALESCE(SUM(CASE WHEN entry_type IN ('退还投资本金','已支付二哥分红') THEN -amount ELSE amount END),0) FROM capital_ledger").fetchone()[0]
+        vals={"商品总数":len(rows),"在库数量":len(stock),"已售数量":len(sold),"库存成本":sum(self.db.cost(r) for r in stock),
+          "累计销售额":sum(float(r["sale_price"] or 0) for r in sold),"累计商品毛利":sum(self.db.profit(r) for r in sold),
+          "本月销售额":rep["销售额"],"本月净利润":rep["净利润"],"二哥投资余额":capital}
+        for k,v in vals.items():self.stat[k].config(text=f"¥{v:,.2f}" if k in ("库存成本","累计销售额","累计商品毛利","本月销售额","本月净利润","二哥投资余额") else str(v))
+        self.refresh_stock();self.refresh_month();self.refresh_partner()
 
     def backup(self):
-        target=filedialog.asksaveasfilename(title="备份数据库",defaultextension=".db",initialfile=f"雾雨进销存备份_{date.today():%Y%m%d}.db",filetypes=[("SQLite 数据库","*.db")])
-        if target:
-            self.db.conn.commit(); shutil.copy2(DB_PATH,target)
-            messagebox.showinfo("备份成功",f"数据库已备份到：\n{target}")
+        target=filedialog.asksaveasfilename(title="备份数据库和商品照片",defaultextension=".zip",initialfile=f"雾雨进销存备份_{date.today():%Y%m%d}.zip",filetypes=[("ZIP 备份","*.zip")])
+        if not target:return
+        try:
+            self.db.conn.commit()
+            with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
+                z.write(DB_PATH,DB_NAME)
+                for folder in (PHOTO_DIR,QR_DIR):
+                    if folder.exists():
+                        for p in folder.rglob("*"):
+                            if p.is_file():z.write(p,p.relative_to(ROOT))
+            messagebox.showinfo("备份完成",f"数据库、照片及二维码已备份：\n{target}")
+        except Exception as e:messagebox.showerror("备份失败",str(e))
 
     def export_csv(self):
-        target=filedialog.asksaveasfilename(title="导出商品数据",defaultextension=".csv",initialfile=f"雾雨商品记录_{date.today():%Y%m%d}.csv",filetypes=[("CSV 文件","*.csv")])
+        target=filedialog.asksaveasfilename(title="导出商品记录",defaultextension=".csv",initialfile="雾雨商品记录.csv",filetypes=[("CSV","*.csv")])
         if not target:return
-        rows=self.db.all_items()
-        if not rows: messagebox.showinfo("提示","当前没有商品记录"); return
+        rows=self.db.items()
         with open(target,"w",newline="",encoding="utf-8-sig") as f:
-            w=csv.writer(f); w.writerow(rows[0].keys())
-            for r in rows:w.writerow([r[k] for k in r.keys()])
-        messagebox.showinfo("导出成功",f"已导出 {len(rows)} 条商品记录。")
+            w=csv.writer(f)
+            if rows:
+                w.writerow(rows[0].keys())
+                for r in rows:w.writerow([r[k] for k in r.keys()])
+        messagebox.showinfo("导出完成",f"已导出 {len(rows)} 条商品记录。")
 
-    def on_close(self):
-        self.db.close(); self.destroy()
+    def close(self):
+        self.db.conn.close();self.destroy()
 
-if __name__ == "__main__":
+if __name__=="__main__":
     App().mainloop()
