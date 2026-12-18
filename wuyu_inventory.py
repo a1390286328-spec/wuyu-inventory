@@ -1381,19 +1381,31 @@ class App(tk.Tk):
                     else:messagebox.showinfo("报告路径",target,parent=win)
             except Exception as e:messagebox.showerror("生成失败",str(e),parent=win)
         def print_report():
+            """生成客户版 PDF 到本地检测报告目录，并打开 PDF 供预览/打印。"""
             try:
                 nonlocal report_id
                 report_id=self.db.save_inspection(iid,collect_meta(),checks)
                 result=self.db.get_inspection(iid);report,stored_checks,stored_photos=result
                 INSPECTION_DIR.mkdir(parents=True,exist_ok=True)
-                target=INSPECTION_DIR/(item["code"]+"_客户检测报告.pdf")
+                # 每次生成独立文件，避免覆盖之前交付给客户的检测报告。
+                filename=f"{item['code']}_客户检测报告_{datetime.now():%Y%m%d_%H%M%S}.pdf"
+                target=INSPECTION_DIR/filename
                 build_inspection_pdf(item,report,stored_checks,stored_photos,target)
                 if sys.platform.startswith("win"):
-                    os.startfile(str(target),"print")
-                    messagebox.showinfo("已发送打印","检测报告已交由系统默认 PDF 程序处理打印。",parent=win)
+                    try:
+                        os.startfile(str(target))
+                        messagebox.showinfo("PDF已生成",
+                            f"客户检测报告已保存，并已打开 PDF 预览/打印：\\n{target}\\n\\n报告文件夹：\\n{INSPECTION_DIR}",
+                            parent=win)
+                    except Exception as open_error:
+                        messagebox.showwarning("PDF已生成",
+                            f"报告已成功保存，但自动打开失败：{open_error}\\n\\n请到以下文件夹手动打开：\\n{INSPECTION_DIR}",
+                            parent=win)
                 else:
-                    messagebox.showinfo("报告已生成",f"请打开以下 PDF 文件打印：\n{target}",parent=win)
-            except Exception as e:messagebox.showerror("打印失败",str(e),parent=win)
+                    messagebox.showinfo("PDF已生成",
+                        f"客户检测报告已保存：\\n{target}\\n请打开 PDF 文件进行预览/打印。",
+                        parent=win)
+            except Exception as e:messagebox.showerror("生成PDF失败",str(e),parent=win)
         def close_inspection():
             try:
                 self.db.save_inspection(iid,collect_meta(),checks)
@@ -1406,7 +1418,7 @@ class App(tk.Tk):
                   foreground="#8a5a00").pack(side="left")
         ttk.Button(bottom,text="保存检测记录",command=save_only).pack(side="right",padx=4)
         ttk.Button(bottom,text="导出 PDF",command=export_pdf).pack(side="right",padx=4)
-        ttk.Button(bottom,text="打印客户报告",command=print_report).pack(side="right",padx=4)
+        ttk.Button(bottom,text="生成PDF并打开/打印",command=print_report).pack(side="right",padx=4)
         if tree.get_children():
             tree.selection_set("0");tree.focus("0");on_check_select()
 
