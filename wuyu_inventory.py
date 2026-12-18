@@ -1079,7 +1079,7 @@ class App(tk.Tk):
         menu.add_command(label="登记售出 / 修改销售",command=self.sale_dialog)
         menu.add_separator()
         menu.add_command(label="检测 / 编辑检测报告",command=self.inspection_dialog)
-        menu.add_command(label="生成客户检测报告 PDF",command=lambda:self.generate_inspection_pdf(self.selected_id))
+        menu.add_command(label="生成并打开 / 打印检测报告 PDF",command=lambda:self.generate_inspection_pdf(self.selected_id))
         menu.add_separator()
         menu.add_command(label="查看商品照片",command=self.view_photos)
         menu.add_command(label="添加商品照片",command=self.add_photos)
@@ -1112,7 +1112,8 @@ class App(tk.Tk):
                 inspection_paths=[r[0] for r in self.db.conn.execute("SELECT file_path FROM inspection_photos WHERE report_id=?",(inspection["id"],)).fetchall()]
             self.db.conn.execute("DELETE FROM items WHERE id=?",(iid,))
             self.db.conn.commit()
-            for p in photo_paths+inspection_paths:
+            qr_path=QR_DIR/(row["code"]+".png")
+            for p in photo_paths+inspection_paths+[str(qr_path)]:
                 try:
                     path=Path(p)
                     if path.exists():path.unlink()
