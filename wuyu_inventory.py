@@ -1362,11 +1362,26 @@ class App(tk.Tk):
                     if sys.platform.startswith("win"):os.startfile(target)
                     else:messagebox.showinfo("报告路径",target,parent=win)
             except Exception as e:messagebox.showerror("生成失败",str(e),parent=win)
+        def print_report():
+            try:
+                nonlocal report_id
+                report_id=self.db.save_inspection(iid,collect_meta(),checks)
+                result=self.db.get_inspection(iid);report,stored_checks,stored_photos=result
+                INSPECTION_DIR.mkdir(parents=True,exist_ok=True)
+                target=INSPECTION_DIR/(item["code"]+"_客户检测报告.pdf")
+                build_inspection_pdf(item,report,stored_checks,stored_photos,target)
+                if sys.platform.startswith("win"):
+                    os.startfile(str(target),"print")
+                    messagebox.showinfo("已发送打印","检测报告已交由系统默认 PDF 程序处理打印。",parent=win)
+                else:
+                    messagebox.showinfo("报告已生成",f"请打开以下 PDF 文件打印：\n{target}",parent=win)
+            except Exception as e:messagebox.showerror("打印失败",str(e),parent=win)
         bottom=ttk.Frame(win,padding=10);bottom.pack(fill="x")
         ttk.Label(bottom,text="提示：未检测项目不会自动判定正常；测速、测光准确性和胶卷实拍请注明实际验证方式。",
                   foreground="#8a5a00").pack(side="left")
         ttk.Button(bottom,text="保存检测记录",command=save_only).pack(side="right",padx=4)
-        ttk.Button(bottom,text="导出 / 打印客户报告 PDF",command=export_pdf).pack(side="right",padx=4)
+        ttk.Button(bottom,text="导出 PDF",command=export_pdf).pack(side="right",padx=4)
+        ttk.Button(bottom,text="打印客户报告",command=print_report).pack(side="right",padx=4)
         if tree.get_children():
             tree.selection_set("0");tree.focus("0");on_check_select()
 
