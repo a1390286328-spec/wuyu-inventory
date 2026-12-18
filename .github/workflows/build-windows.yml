@@ -25,23 +25,25 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install pyinstaller "qrcode[pil]" reportlab pillow
           python make_icon.py
-          pyinstaller --noconfirm --clean --onefile --windowed --name "雾雨中古铺子" --icon=app_icon.ico --add-data "app_icon.ico;." wuyu_inventory.py
+          pyinstaller --noconfirm --clean --onedir --windowed --name "雾雨中古铺子" --icon=app_icon.ico --add-data "app_icon.ico;." wuyu_inventory.py
       - name: Package executable and guide
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
-          Copy-Item dist/雾雨中古铺子.exe package/
+          New-Item -ItemType Directory -Force -Path package/雾雨中古铺子 | Out-Null
+          Copy-Item -Path "dist/雾雨中古铺子/*" -Destination "package/雾雨中古铺子" -Recurse -Force
           @'
           雾雨中古铺子 Windows 64 位版
 
           使用方法：
-          1. 解压本 ZIP 到有写入权限的文件夹。
-          2. 双击 雾雨中古铺子.exe 运行。
-          3. 首次运行会在 EXE 同一文件夹创建 camera_inventory.db。
-          4. 定期使用软件内的备份功能。
-          5. 2.2版本新增相机检测清单，可保存检测记录并导出/打印客户版PDF报告。
+          1. 请完整解压 ZIP，不要只单独复制 EXE 文件。
+          2. 打开“雾雨中古铺子”文件夹，双击 雾雨中古铺子.exe 运行。
+          3. 程序采用目录打包模式，不需要启动时解压运行库；请保留同目录下的所有文件和文件夹。
+          4. 数据库固定保存在 Windows 用户数据目录：%LOCALAPPDATA%\\WuyuInventory\\camera_inventory.db。
+          5. 定期使用软件内的备份功能；更换电脑时使用备份/恢复功能迁移数据。
+          6. 2.2版本支持相机检测清单、保存检测记录及导出/打印客户版PDF报告。
 
-          注意：本软件为本地单机版，不会自动云同步。更换电脑时关闭软件后复制 camera_inventory.db。
+          注意：本软件为本地单机版，不会自动云同步。请勿只复制 EXE，删除或移动同目录运行库文件。
           '@ | Set-Content -Encoding UTF8 package/使用说明.txt
           Compress-Archive -Path package/* -DestinationPath 雾雨中古铺子-Windows-x64.zip -Force
       - name: Upload Windows x64 package
