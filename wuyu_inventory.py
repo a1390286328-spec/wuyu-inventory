@@ -1265,10 +1265,13 @@ class App(tk.Tk):
         ttk.Label(body,text="检测项目（默认均为“未检测”；请逐项核验后再修改结果）",
                   foreground=self.colors["green"],font=("Microsoft YaHei UI",10,"bold")).pack(anchor="w",pady=5)
         cols=("section","item","status","note")
-        tree=ttk.Treeview(body,columns=cols,show="headings",height=15)
+        tree_frame=ttk.Frame(body);tree_frame.pack(fill="both",expand=True)
+        tree=ttk.Treeview(tree_frame,columns=cols,show="headings",height=15)
         for c,l,w in [("section","分类",115),("item","检测项目",310),("status","结果",100),("note","瑕疵 / 说明",390)]:
             tree.heading(c,text=l);tree.column(c,width=w,anchor="w")
-        tree.pack(fill="both",expand=True)
+        tree_scroll=ttk.Scrollbar(tree_frame,orient="vertical",command=tree.yview)
+        tree.configure(yscrollcommand=tree_scroll.set)
+        tree.pack(side="left",fill="both",expand=True);tree_scroll.pack(side="right",fill="y")
         def fill_tree(select=None):
             for x in tree.get_children():tree.delete(x)
             for n,c in enumerate(checks):
