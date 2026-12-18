@@ -1039,6 +1039,91 @@ class App(tk.Tk):
         ttk.Label(self.home,text="月度净利润 = 商品毛利 − 销售相关费用 − 已登记经营费用。未登记费用、税费及人工不会自动计入。",foreground="#666").pack(anchor="w",pady=8)
         ttk.Label(self.home,text="提示：请定期备份。照片保存在软件目录下的“商品照片”文件夹；二维码保存在“商品二维码”文件夹。",foreground="#8a5a00").pack(anchor="w")
 
+    def generate_inspection_pdf(self, item_id=None):
+        """将已保存的检测记录生成客户版PDF，固定存入本地检测报告目录。"""
+        if item_id is None:
+            item_id=self.get_selected()
+        if item_id is None:return
+        try:
+            item=self.db.conn.execute("SELECT * FROM items WHERE id=?",(item_id,)).fetchone()
+            if not item: raise ValueError("找不到对应商品记录")
+            result=self.db.get_inspection(item_id)
+            report,checks,photos=result
+            if report is None:
+                if messagebox.askyesno("尚无检测记录","该商品还没有保存检测记录。是否现在打开检测窗口？"):
+                    self.inspection_dialog()
+                return
+            INSPECTION_DIR.mkdir(parents=True,exist_ok=True)
+            filename=f"{item['code']}_客户检测报告_{datetime.now():%Y%m%d_%H%M%S}.pdf"
+            target=INSPECTION_DIR/filename
+            build_inspection_pdf(item,report,checks,photos,target)
+            if not target.exists() or target.stat().st_size<500:
+                raise RuntimeError("PDF文件未能正确生成，请检查检测记录和中文字体。")
+            if sys.platform.startswith("win"):
+                try: os.startfile(str(target))
+                except Exception: pass
+            messagebox.showinfo("检测报告已生成",
+                f"PDF已保存成功：\\n{target}\\n\\n报告文件夹：\\n{INSPECTION_DIR}\\n\\n可在打开的PDF阅读器中选择打印。")
+        except Exception as e:
+            messagebox.showerror("生成检测报告失败",str(e))
+
+    def on_stock_right_click(self,event):
+        """商品列表右键快捷菜单；先选中鼠标所在行，再执行对应操作。"""
+        row=self.tree.identify_row(event.y)
+        if not row:return
+        self.tree.selection_set(row);self.tree.focus(row);self.selected_id=int(row)
+        item=self.db.conn.execute("SELECT status FROM items WHERE id=?",(self.selected_id,)).fetchone()
+        if not item:return
+        menu=tk.Menu(self,tearoff=0)
+        menu.add_command(label="修改商品 / 采购信息",command=self.edit_purchase)
+        menu.add_command(label="登记售出 / 修改销售",command=self.sale_dialog)
+        menu.add_separator()
+        menu.add_command(label="检测 / 编辑检测报告",command=self.inspection_dialog)
+        menu.add_command(label="生成客户检测报告 PDF",command=lambda:self.generate_inspection_pdf(self.selected_id))
+        menu.add_separator()
+        menu.add_command(label="查看商品照片",command=self.view_photos)
+        menu.add_command(label="添加商品照片",command=self.add_photos)
+        menu.add_command(label="生成商品二维码",command=self.make_qr)
+        if item["status"]=="已售":
+            menu.add_command(label="办理退货",command=self.return_dialog)
+        menu.add_separator()
+        menu.add_command(label="删除商品记录",command=self.delete_selected_item)
+        try: menu.tk_popup(event.x_root,event.y_root)
+        finally: menu.grab_release()
+
+    def delete_selected_item(self):
+        iid=self.get_selected()
+        if iid is None:return
+        row=self.db.conn.execute("SELECT code,brand,model,status FROM items WHERE id=?",(iid,)).fetchone()
+        if not row:return
+        history=self.db.conn.execute("SELECT COUNT(*) FROM sales_history WHERE item_id=?",(iid,)).fetchone()[0]
+        if history or row["status"]=="已售":
+            messagebox.showwarning("不能直接删除",
+                "该商品已有销售历史或当前处于已售状态。为保留交易和分账记录，不能直接删除。\\n如需处理，请使用退货或修改销售记录功能。")
+            return
+        if not messagebox.askyesno("确认删除",
+            f"确定删除商品 {row['code']} · {row['brand'] or ''} {row['model']} 吗？\\n\\n删除后该商品的检测记录、照片关联和二维码关联也会一并清除，此操作不可撤销。"):
+            return
+        try:
+            photo_paths=[r[0] for r in self.db.conn.execute("SELECT file_path FROM product_photos WHERE item_id=?",(iid,)).fetchall()]
+            inspection=self.db.conn.execute("SELECT id FROM inspection_reports WHERE item_id=?",(iid,)).fetchone()
+            inspection_paths=[]
+            if inspection:
+                inspection_paths=[r[0] for r in self.db.conn.execute("SELECT file_path FROM inspection_photos WHERE report_id=?",(inspection["id"],)).fetchall()]
+            self.db.conn.execute("DELETE FROM items WHERE id=?",(iid,))
+            self.db.conn.commit()
+            for p in photo_paths+inspection_paths:
+                try:
+                    path=Path(p)
+                    if path.exists():path.unlink()
+                except Exception:pass
+            self.selected_id=None
+            self.refresh()
+            messagebox.showinfo("删除完成","商品记录已删除。")
+        except Exception as e:
+            self.db.conn.rollback()
+            messagebox.showerror("删除失败",str(e))
+
     def build_stock(self):
         bar=ttk.Frame(self.stock); bar.pack(fill="x",pady=(0,8))
         ttk.Label(bar,text="搜索").pack(side="left")
@@ -1057,7 +1142,7 @@ class App(tk.Tk):
         labels=["商品编号","品牌","机型","类型","镜头","成色","采购日期","总成本","状态","库龄","售价","利润"]
         widths=[140,75,130,85,115,70,95,90,65,60,85,85]
         for c,l,w in zip(cols,labels,widths): self.tree.heading(c,text=l); self.tree.column(c,width=w,anchor="center")
-        self.tree.pack(fill="both",expand=True); self.tree.bind("<<TreeviewSelect>>",self.on_select); self.tree.bind("<Double-1>",lambda _ : self.view_photos())
+        self.tree.pack(fill="both",expand=True); self.tree.bind("<<TreeviewSelect>>",self.on_select); self.tree.bind("<Double-1>",lambda _ : self.view_photos()); self.tree.bind("<Button-3>",self.on_stock_right_click)
         foot=ttk.Frame(self.stock); foot.pack(fill="x",pady=5)
         ttk.Button(foot,text="查看商品照片",command=self.view_photos).pack(side="left")
         ttk.Label(foot,text="选择商品后可修改采购/销售、添加照片、生成二维码；双击商品可查看照片。",foreground="#666").pack(side="left",padx=10)
@@ -1381,31 +1466,13 @@ class App(tk.Tk):
                     else:messagebox.showinfo("报告路径",target,parent=win)
             except Exception as e:messagebox.showerror("生成失败",str(e),parent=win)
         def print_report():
-            """生成客户版 PDF 到本地检测报告目录，并打开 PDF 供预览/打印。"""
+            """先保存当前编辑内容，再调用商品列表通用PDF生成流程。"""
             try:
                 nonlocal report_id
                 report_id=self.db.save_inspection(iid,collect_meta(),checks)
-                result=self.db.get_inspection(iid);report,stored_checks,stored_photos=result
-                INSPECTION_DIR.mkdir(parents=True,exist_ok=True)
-                # 每次生成独立文件，避免覆盖之前交付给客户的检测报告。
-                filename=f"{item['code']}_客户检测报告_{datetime.now():%Y%m%d_%H%M%S}.pdf"
-                target=INSPECTION_DIR/filename
-                build_inspection_pdf(item,report,stored_checks,stored_photos,target)
-                if sys.platform.startswith("win"):
-                    try:
-                        os.startfile(str(target))
-                        messagebox.showinfo("PDF已生成",
-                            f"客户检测报告已保存，并已打开 PDF 预览/打印：\\n{target}\\n\\n报告文件夹：\\n{INSPECTION_DIR}",
-                            parent=win)
-                    except Exception as open_error:
-                        messagebox.showwarning("PDF已生成",
-                            f"报告已成功保存，但自动打开失败：{open_error}\\n\\n请到以下文件夹手动打开：\\n{INSPECTION_DIR}",
-                            parent=win)
-                else:
-                    messagebox.showinfo("PDF已生成",
-                        f"客户检测报告已保存：\\n{target}\\n请打开 PDF 文件进行预览/打印。",
-                        parent=win)
-            except Exception as e:messagebox.showerror("生成PDF失败",str(e),parent=win)
+                self.generate_inspection_pdf(iid)
+            except Exception as e:
+                messagebox.showerror("生成PDF失败",str(e),parent=win)
         def close_inspection():
             try:
                 self.db.save_inspection(iid,collect_meta(),checks)
@@ -1418,7 +1485,7 @@ class App(tk.Tk):
                   foreground="#8a5a00").pack(side="left")
         ttk.Button(bottom,text="保存检测记录",command=save_only).pack(side="right",padx=4)
         ttk.Button(bottom,text="导出 PDF",command=export_pdf).pack(side="right",padx=4)
-        ttk.Button(bottom,text="生成PDF并打开/打印",command=print_report).pack(side="right",padx=4)
+        ttk.Button(bottom,text="生成PDF并打开文件",command=print_report).pack(side="right",padx=4)
         if tree.get_children():
             tree.selection_set("0");tree.focus("0");on_check_select()
 
