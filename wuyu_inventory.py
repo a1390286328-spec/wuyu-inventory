@@ -1246,7 +1246,12 @@ class App(tk.Tk):
         if not checks: checks=inspection_template(item["category"],item["lens"])
         checks=[dict(c) for c in checks]
         win=tk.Toplevel(self);win.title(f"检测报告 · {item['code']} · {item['model']}")
-        win.geometry("1080x780");win.minsize(900,650);win.transient(self)
+        # 根据当前屏幕分辨率自适应，避免高 DPI / 小屏幕下编辑区和底部按钮被窗口裁切
+        win.update_idletasks()
+        sw,sh=win.winfo_screenwidth(),win.winfo_screenheight()
+        ww=max(760,min(1080,sw-80));wh=max(540,min(780,sh-100))
+        win.geometry(f"{ww}x{wh}+{max(0,(sw-ww)//2)}+{max(0,(sh-wh)//2)}")
+        win.minsize(min(760,ww),min(540,wh));win.resizable(True,True);win.transient(self)
         head=ttk.Frame(win,padding=10);head.pack(fill="x")
         ttk.Label(head,text=f"{item['code']}  |  {item['brand'] or ''} {item['model']}  |  {item['lens'] or '机身单机'}",
                   font=("Microsoft YaHei UI",11,"bold")).grid(row=0,column=0,columnspan=6,sticky="w",pady=(0,8))
@@ -1262,11 +1267,11 @@ class App(tk.Tk):
             else: widget=ttk.Entry(head,textvariable=vv[key],width=27)
             widget.grid(row=row,column=col+1,sticky="w",padx=4,pady=4)
         body=ttk.Frame(win,padding=(10,0,10,8));body.pack(fill="both",expand=True)
-        ttk.Label(body,text="检测项目（默认均为“未检测”；请逐项核验后再修改结果）",
+        ttk.Label(body,text="检测项目（先选中一项，再选择检测结果并填写瑕疵说明；点击下方按钮确认）",
                   foreground=self.colors["green"],font=("Microsoft YaHei UI",10,"bold")).pack(anchor="w",pady=5)
         cols=("section","item","status","note")
         tree_frame=ttk.Frame(body);tree_frame.pack(fill="both",expand=True)
-        tree=ttk.Treeview(tree_frame,columns=cols,show="headings",height=15)
+        tree=ttk.Treeview(tree_frame,columns=cols,show="headings",height=8)
         for c,l,w in [("section","分类",115),("item","检测项目",310),("status","结果",100),("note","瑕疵 / 说明",390)]:
             tree.heading(c,text=l);tree.column(c,width=w,anchor="w")
         tree_scroll=ttk.Scrollbar(tree_frame,orient="vertical",command=tree.yview)
@@ -1308,7 +1313,7 @@ class App(tk.Tk):
             fill_tree(n)
         tree.bind("<<TreeviewSelect>>",on_check_select)
         rowbar=ttk.Frame(body);rowbar.pack(fill="x")
-        ttk.Button(rowbar,text="保存当前项目",command=update_check).pack(side="left",padx=3)
+        ttk.Button(rowbar,text="确认并保存当前项目结果",command=update_check).pack(side="left",padx=3)
         ttk.Button(rowbar,text="添加瑕疵照片",command=lambda:add_photo()).pack(side="left",padx=3)
         photo_label=ttk.Label(rowbar,text=f"已添加瑕疵照片：{len(photos)} 张",foreground="#777568");photo_label.pack(side="left",padx=10)
         note_box=ttk.LabelFrame(body,text="外观瑕疵与综合说明（客户可见）",padding=6);note_box.pack(fill="x",pady=6)
