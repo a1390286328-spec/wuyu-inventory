@@ -1063,7 +1063,7 @@ class App(tk.Tk):
                 try: os.startfile(str(target))
                 except Exception: pass
             messagebox.showinfo("检测报告已生成",
-                f"PDF已保存成功：\\n{target}\\n\\n报告文件夹：\\n{INSPECTION_DIR}\\n\\n可在打开的PDF阅读器中选择打印。")
+                f"PDF已保存成功：\n{target}\n\n报告文件夹：\n{INSPECTION_DIR}\n\n可在打开的PDF阅读器中选择打印。")
         except Exception as e:
             messagebox.showerror("生成检测报告失败",str(e))
 
@@ -1099,10 +1099,10 @@ class App(tk.Tk):
         history=self.db.conn.execute("SELECT COUNT(*) FROM sales_history WHERE item_id=?",(iid,)).fetchone()[0]
         if history or row["status"]=="已售":
             messagebox.showwarning("不能直接删除",
-                "该商品已有销售历史或当前处于已售状态。为保留交易和分账记录，不能直接删除。\\n如需处理，请使用退货或修改销售记录功能。")
+                "该商品已有销售历史或当前处于已售状态。为保留交易和分账记录，不能直接删除。\n如需处理，请使用退货或修改销售记录功能。")
             return
         if not messagebox.askyesno("确认删除",
-            f"确定删除商品 {row['code']} · {row['brand'] or ''} {row['model']} 吗？\\n\\n删除后该商品的检测记录、照片关联和二维码关联也会一并清除，此操作不可撤销。"):
+            f"确定删除商品 {row['code']} · {row['brand'] or ''} {row['model']} 吗？\n\n删除后该商品的检测记录、照片关联和二维码关联也会一并清除，此操作不可撤销。"):
             return
         try:
             photo_paths=[r[0] for r in self.db.conn.execute("SELECT file_path FROM product_photos WHERE item_id=?",(iid,)).fetchall()]
