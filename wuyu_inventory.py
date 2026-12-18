@@ -544,7 +544,13 @@ LEGACY_DB_PATH = ROOT / DB_NAME
 if not DB_PATH.exists() and LEGACY_DB_PATH.exists() and LEGACY_DB_PATH.resolve() != DB_PATH.resolve():
     shutil.copy2(LEGACY_DB_PATH, DB_PATH)
 PHOTO_DIR = DATA_DIR / "商品照片"
-QR_DIR = ROOT / "商品二维码"
+QR_DIR = DATA_DIR / "商品二维码"
+INSPECTION_DIR = DATA_DIR / "检测报告"
+# Migrate legacy media folders on first launch along with the database.
+for _folder in ("商品照片", "商品二维码", "检测报告"):
+    _old_dir, _new_dir = ROOT / _folder, DATA_DIR / _folder
+    if _old_dir.exists() and not _new_dir.exists() and _old_dir.resolve() != _new_dir.resolve():
+        shutil.copytree(_old_dir, _new_dir)
 
 def inspection_template(category, lens):
     """按机型类别生成检测项；默认全部未检测，不把未测项目视为正常。"""
@@ -737,8 +743,6 @@ def build_inspection_pdf(item, report, checks, photos, target):
     doc.build(story, onFirstPage=footer, onLaterPages=footer)
 
 
-
-INSPECTION_DIR = ROOT / "检测报告"
 
 class StoreDB:
     def __init__(self):
