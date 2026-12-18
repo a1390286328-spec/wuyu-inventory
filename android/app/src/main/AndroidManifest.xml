@@ -2,6 +2,7 @@
     <application
         android:allowBackup="true"
         android:label="雾雨中古铺子"
+        android:icon="@drawable/ic_wuyu"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
         <activity
