@@ -10,6 +10,525 @@ APP_NAME = "雾雨中古铺子 2.0"
 CUTOFF = "2026-09-11"
 DB_NAME = "camera_inventory.db"
 
+# 常用机型模板：品牌、机型、类型、默认镜头、可选镜头
+CAMERA_PRESETS = [
+  [
+    "Canon",
+    "AE-1",
+    "35mm 单反",
+    "FD 50mm f/1.8",
+    [
+      "机身单机",
+      "FD 50mm f/1.8",
+      "FD 50mm f/1.4",
+      "FD 35mm f/2",
+      "FD 28mm f/2.8"
+    ]
+  ],
+  [
+    "Canon",
+    "AE-1 Program",
+    "35mm 单反",
+    "FD 50mm f/1.8",
+    [
+      "机身单机",
+      "FD 50mm f/1.8",
+      "FD 50mm f/1.4",
+      "FD 35mm f/2"
+    ]
+  ],
+  [
+    "Canon",
+    "A-1",
+    "35mm 单反",
+    "FD 50mm f/1.4",
+    [
+      "机身单机",
+      "FD 50mm f/1.4",
+      "FD 50mm f/1.8",
+      "FD 35mm f/2"
+    ]
+  ],
+  [
+    "Canon",
+    "F-1 / New F-1",
+    "35mm 单反",
+    "FD 50mm f/1.4",
+    [
+      "机身单机",
+      "FD 50mm f/1.4",
+      "FD 50mm f/1.8"
+    ]
+  ],
+  [
+    "Nikon",
+    "FM2",
+    "35mm 单反",
+    "AI 50mm f/1.8",
+    [
+      "机身单机",
+      "AI 50mm f/1.8",
+      "AI 50mm f/1.4",
+      "AI 35mm f/2",
+      "AI 28mm f/2.8",
+      "AI 105mm f/2.5"
+    ]
+  ],
+  [
+    "Nikon",
+    "FE2",
+    "35mm 单反",
+    "AI 50mm f/1.8",
+    [
+      "机身单机",
+      "AI 50mm f/1.8",
+      "AI 50mm f/1.4",
+      "AI 35mm f/2",
+      "AI 28mm f/2.8",
+      "AI 105mm f/2.5"
+    ]
+  ],
+  [
+    "Nikon",
+    "FM",
+    "35mm 单反",
+    "AI 50mm f/1.8",
+    [
+      "机身单机",
+      "AI 50mm f/1.8",
+      "AI 50mm f/1.4",
+      "AI 35mm f/2",
+      "AI 28mm f/2.8"
+    ]
+  ],
+  [
+    "Nikon",
+    "F3",
+    "35mm 单反",
+    "AI 50mm f/1.8",
+    [
+      "机身单机",
+      "AI 50mm f/1.8",
+      "AI 50mm f/1.4",
+      "AI 35mm f/2",
+      "AI 28mm f/2.8",
+      "AI 105mm f/2.5"
+    ]
+  ],
+  [
+    "Nikon",
+    "F2",
+    "35mm 单反",
+    "AI 50mm f/1.4",
+    [
+      "机身单机",
+      "AI 50mm f/1.4",
+      "AI 50mm f/1.8",
+      "AI 35mm f/2",
+      "AI 105mm f/2.5"
+    ]
+  ],
+  [
+    "Nikon",
+    "F4",
+    "35mm 自动对焦单反",
+    "AF Nikkor 50mm f/1.8",
+    [
+      "机身单机",
+      "AF 50mm f/1.8",
+      "AF 50mm f/1.4",
+      "AF 35mm f/2"
+    ]
+  ],
+  [
+    "Nikon",
+    "F5",
+    "35mm 自动对焦单反",
+    "AF Nikkor 50mm f/1.8",
+    [
+      "机身单机",
+      "AF 50mm f/1.8",
+      "AF 50mm f/1.4",
+      "AF 35mm f/2"
+    ]
+  ],
+  [
+    "Pentax",
+    "K1000",
+    "35mm 单反",
+    "SMC 50mm f/1.7",
+    [
+      "机身单机",
+      "SMC 50mm f/1.7",
+      "SMC 50mm f/1.4",
+      "SMC 28mm f/2.8"
+    ]
+  ],
+  [
+    "Pentax",
+    "MX",
+    "35mm 单反",
+    "SMC 50mm f/1.7",
+    [
+      "机身单机",
+      "SMC 50mm f/1.7",
+      "SMC 50mm f/1.4",
+      "SMC 28mm f/2.8"
+    ]
+  ],
+  [
+    "Pentax",
+    "ME Super",
+    "35mm 单反",
+    "SMC 50mm f/1.7",
+    [
+      "机身单机",
+      "SMC 50mm f/1.7",
+      "SMC 50mm f/1.4",
+      "SMC 28mm f/2.8"
+    ]
+  ],
+  [
+    "Pentax",
+    "LX",
+    "35mm 单反",
+    "SMC 50mm f/1.4",
+    [
+      "机身单机",
+      "SMC 50mm f/1.4",
+      "SMC 50mm f/1.7",
+      "SMC 28mm f/2.8"
+    ]
+  ],
+  [
+    "Olympus",
+    "OM-1",
+    "35mm 单反",
+    "Zuiko 50mm f/1.8",
+    [
+      "机身单机",
+      "Zuiko 50mm f/1.8",
+      "Zuiko 50mm f/1.4",
+      "Zuiko 28mm f/2.8"
+    ]
+  ],
+  [
+    "Olympus",
+    "OM-2",
+    "35mm 单反",
+    "Zuiko 50mm f/1.8",
+    [
+      "机身单机",
+      "Zuiko 50mm f/1.8",
+      "Zuiko 50mm f/1.4",
+      "Zuiko 28mm f/2.8"
+    ]
+  ],
+  [
+    "Olympus",
+    "OM-4",
+    "35mm 单反",
+    "Zuiko 50mm f/1.8",
+    [
+      "机身单机",
+      "Zuiko 50mm f/1.8",
+      "Zuiko 50mm f/1.4",
+      "Zuiko 28mm f/2.8"
+    ]
+  ],
+  [
+    "Minolta",
+    "X-700",
+    "35mm 单反",
+    "MD 50mm f/1.7",
+    [
+      "机身单机",
+      "MD 50mm f/1.7",
+      "MD 50mm f/1.4",
+      "MD 35mm f/2.8",
+      "MD 28mm f/2.8"
+    ]
+  ],
+  [
+    "Minolta",
+    "SRT-101",
+    "35mm 单反",
+    "MC 55mm f/1.7",
+    [
+      "机身单机",
+      "MC 55mm f/1.7",
+      "MC 50mm f/1.4",
+      "MD 50mm f/1.7"
+    ]
+  ],
+  [
+    "Minolta",
+    "XD-7 / XD-11",
+    "35mm 单反",
+    "MD 50mm f/1.7",
+    [
+      "机身单机",
+      "MD 50mm f/1.7",
+      "MD 50mm f/1.4",
+      "MD 35mm f/2.8"
+    ]
+  ],
+  [
+    "Contax",
+    "RTS",
+    "35mm 单反",
+    "Planar 50mm f/1.7",
+    [
+      "机身单机",
+      "Planar 50mm f/1.7",
+      "Planar 50mm f/1.4",
+      "Distagon 28mm f/2.8"
+    ]
+  ],
+  [
+    "Contax",
+    "139 Quartz",
+    "35mm 单反",
+    "Planar 50mm f/1.7",
+    [
+      "机身单机",
+      "Planar 50mm f/1.7",
+      "Planar 50mm f/1.4",
+      "Distagon 28mm f/2.8"
+    ]
+  ],
+  [
+    "Leica",
+    "M6",
+    "35mm 旁轴",
+    "Summicron-M 50mm",
+    [
+      "机身单机",
+      "Summicron-M 50mm",
+      "Summicron-M 35mm",
+      "Elmarit-M 28mm",
+      "Summilux-M 50mm"
+    ]
+  ],
+  [
+    "Leica",
+    "R6 / R6.2",
+    "35mm 单反",
+    "Summicron-R 50mm",
+    [
+      "机身单机",
+      "Summicron-R 50mm",
+      "Summicron-R 35mm",
+      "Elmarit-R 28mm"
+    ]
+  ],
+  [
+    "Konica",
+    "Autoreflex T3",
+    "35mm 单反",
+    "Hexanon AR 50mm f/1.7",
+    [
+      "机身单机",
+      "Hexanon AR 50mm f/1.7",
+      "Hexanon AR 40mm f/1.8",
+      "Hexanon AR 28mm f/3.5"
+    ]
+  ],
+  [
+    "Yashica",
+    "Electro 35",
+    "35mm 旁轴",
+    "固定镜头 45mm f/1.7",
+    [
+      "固定镜头 45mm f/1.7"
+    ]
+  ],
+  [
+    "Pentax",
+    "67",
+    "中画幅单反",
+    "SMC 105mm f/2.4",
+    [
+      "机身单机",
+      "SMC 105mm f/2.4",
+      "SMC 75mm f/4.5",
+      "SMC 55mm f/4",
+      "SMC 165mm f/2.8",
+      "SMC 200mm f/4"
+    ]
+  ],
+  [
+    "Pentax",
+    "67II",
+    "中画幅单反",
+    "SMC 105mm f/2.4",
+    [
+      "机身单机",
+      "SMC 105mm f/2.4",
+      "SMC 75mm f/2.8",
+      "SMC 55mm f/4",
+      "SMC 165mm f/2.8"
+    ]
+  ],
+  [
+    "Pentax",
+    "645 / 645N",
+    "中画幅单反",
+    "A 75mm f/2.8",
+    [
+      "机身单机",
+      "A 75mm f/2.8",
+      "A 45mm f/2.8",
+      "A 150mm f/3.5"
+    ]
+  ],
+  [
+    "Mamiya",
+    "M645 1000S",
+    "中画幅单反",
+    "80mm f/2.8",
+    [
+      "机身单机",
+      "80mm f/2.8",
+      "45mm f/2.8",
+      "55mm f/2.8",
+      "110mm f/2.8",
+      "150mm f/3.5"
+    ]
+  ],
+  [
+    "Mamiya",
+    "645 Pro / Pro TL",
+    "中画幅单反",
+    "80mm f/2.8",
+    [
+      "机身单机",
+      "80mm f/2.8",
+      "45mm f/2.8",
+      "55mm f/2.8",
+      "110mm f/2.8"
+    ]
+  ],
+  [
+    "Mamiya",
+    "RB67",
+    "中画幅单反",
+    "Sekor C 90mm f/3.8",
+    [
+      "机身单机",
+      "Sekor C 90mm f/3.8",
+      "Sekor C 127mm f/3.8",
+      "Sekor C 65mm f/4.5",
+      "Sekor C 180mm f/4.5"
+    ]
+  ],
+  [
+    "Mamiya",
+    "RZ67",
+    "中画幅单反",
+    "Sekor Z 110mm f/2.8",
+    [
+      "机身单机",
+      "Sekor Z 110mm f/2.8",
+      "Sekor Z 90mm f/3.5",
+      "Sekor Z 65mm f/4"
+    ]
+  ],
+  [
+    "Mamiya",
+    "Mamiya 6",
+    "中画幅旁轴",
+    "75mm f/3.5",
+    [
+      "机身单机",
+      "50mm f/4",
+      "75mm f/3.5",
+      "150mm f/4.5"
+    ]
+  ],
+  [
+    "Mamiya",
+    "Mamiya 7 / 7II",
+    "中画幅旁轴",
+    "80mm f/4",
+    [
+      "机身单机",
+      "43mm f/4.5",
+      "50mm f/4.5",
+      "65mm f/4",
+      "80mm f/4",
+      "150mm f/4.5"
+    ]
+  ],
+  [
+    "Hasselblad",
+    "500C / 500C/M",
+    "中画幅单反",
+    "Planar 80mm f/2.8",
+    [
+      "机身单机",
+      "Planar 80mm f/2.8",
+      "Distagon 50mm f/4",
+      "Sonnar 150mm f/4",
+      "Makro-Planar 120mm f/4"
+    ]
+  ],
+  [
+    "Hasselblad",
+    "503CX",
+    "中画幅单反",
+    "Planar 80mm f/2.8",
+    [
+      "机身单机",
+      "Planar 80mm f/2.8",
+      "Distagon 50mm f/4",
+      "Sonnar 150mm f/4"
+    ]
+  ],
+  [
+    "Rolleiflex",
+    "2.8F",
+    "中画幅双反",
+    "固定镜头 Planar 80mm f/2.8",
+    [
+      "固定镜头 Planar 80mm f/2.8"
+    ]
+  ],
+  [
+    "Rolleiflex",
+    "3.5F",
+    "中画幅双反",
+    "固定镜头 Planar 75mm f/3.5",
+    [
+      "固定镜头 Planar 75mm f/3.5"
+    ]
+  ],
+  [
+    "Bronica",
+    "SQ-A",
+    "中画幅单反",
+    "Zenzanon 80mm f/2.8",
+    [
+      "机身单机",
+      "Zenzanon 80mm f/2.8",
+      "Zenzanon 50mm f/3.5",
+      "Zenzanon 150mm f/3.5"
+    ]
+  ],
+  [
+    "Bronica",
+    "ETRSi",
+    "中画幅单反",
+    "Zenzanon 75mm f/2.8",
+    [
+      "机身单机",
+      "Zenzanon 75mm f/2.8",
+      "Zenzanon 50mm f/2.8",
+      "Zenzanon 150mm f/3.5"
+    ]
+  ]
+]
+
 def app_dir():
     return Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 
@@ -275,22 +794,55 @@ class App(tk.Tk):
 
     def build_buy(self):
         self.vars={}
-        fields=[("商品编号（自动生成）","code",""),("品牌","brand",""),("机型（必填）","model",""),("类型","category","35mm单反"),
-          ("镜头","lens",""),("成色","condition",""),("检测情况","test_note",""),("货源","source",""),
-          ("采购日期","purchase_date",date.today().isoformat()),("采购价","purchase_price","0"),("维修整理费","repair_cost","0"),
-          ("入库运费","inbound_shipping","0"),("其他成本","other_cost","0"),("资金来源","funding","合伙资金"),
-          ("二哥利润分成比例（%）","partner_ratio","40"),("备注","note","")]
-        f=ttk.Frame(self.buy); f.pack(anchor="nw")
+        f=ttk.Frame(self.buy); f.pack(anchor="nw",fill="x")
+        quick=ttk.LabelFrame(f,text="经典机型快速选择",padding=(12,10))
+        quick.grid(row=0,column=0,columnspan=4,sticky="ew",padx=8,pady=(4,12))
+        ttk.Label(quick,text="品牌").grid(row=0,column=0,padx=5,pady=5,sticky="e")
+        self.preset_brand=tk.StringVar()
+        brands=sorted({p[0] for p in CAMERA_PRESETS})
+        self.preset_brand_box=ttk.Combobox(quick,textvariable=self.preset_brand,values=brands,width=18)
+        self.preset_brand_box.grid(row=0,column=1,padx=5,pady=5,sticky="w")
+        ttk.Label(quick,text="经典机型").grid(row=0,column=2,padx=5,pady=5,sticky="e")
+        self.preset_model=tk.StringVar()
+        self.preset_model_box=ttk.Combobox(quick,textvariable=self.preset_model,values=[p[1] for p in CAMERA_PRESETS],width=24)
+        self.preset_model_box.grid(row=0,column=3,padx=5,pady=5,sticky="w")
+        ttk.Button(quick,text="应用机型模板",command=self.apply_camera_preset).grid(row=0,column=4,padx=8,pady=5)
+        ttk.Label(quick,text="选择机型后自动填写品牌、类型和常见镜头；未收录机型仍可手动输入。",foreground="#777568").grid(row=1,column=0,columnspan=5,sticky="w",padx=5,pady=(3,0))
+        self.preset_brand_box.bind("<<ComboboxSelected>>",self.on_preset_brand)
+        self.preset_model_box.bind("<<ComboboxSelected>>",self.apply_camera_preset)
+        fields=[("商品编号（自动生成）","code",""),("品牌","brand",""),("机型（必填）","model",""),("类型","category","35mm 单反"),("镜头","lens",""),("成色","condition",""),("检测情况","test_note",""),("货源","source",""),("采购日期","purchase_date",date.today().isoformat()),("采购价","purchase_price","0"),("维修整理费","repair_cost","0"),("入库运费","inbound_shipping","0"),("其他成本","other_cost","0"),("资金来源","funding","合伙资金"),("二哥利润分成比例（%）","partner_ratio","40"),("备注","note","")]
+        self.lens_box=None
         for i,(label,key,default) in enumerate(fields):
-            r=i//2;c=(i%2)*2
+            r=i//2+1; c=(i%2)*2
             ttk.Label(f,text=label).grid(row=r,column=c,sticky="e",padx=8,pady=6)
             v=tk.StringVar(value=default); self.vars[key]=v
             if key=="funding": ttk.Combobox(f,textvariable=v,values=["合伙资金","本人自有资金","其他"],width=35).grid(row=r,column=c+1,sticky="w",padx=5,pady=6)
+            elif key=="lens":
+                self.lens_box=ttk.Combobox(f,textvariable=v,values=["机身单机"],width=35)
+                self.lens_box.grid(row=r,column=c+1,sticky="w",padx=5,pady=6)
             else: ttk.Entry(f,textvariable=v,width=38).grid(row=r,column=c+1,sticky="w",padx=5,pady=6)
-        ttk.Button(f,text="生成编号",command=self.fill_code).grid(row=8,column=3,sticky="w",padx=5)
-        ttk.Button(f,text="确认采购入库",command=self.add_purchase).grid(row=9,column=1,sticky="w",padx=5,pady=14)
-        ttk.Label(f,text=f"分账规则：采购日期早于 {CUTOFF} 的商品按个人商品记录；此后合伙资金商品默认二哥 40%、本人 60%。可按实际资金来源调整。",foreground="#666").grid(row=10,column=0,columnspan=4,sticky="w",padx=8)
+        ttk.Button(f,text="生成编号",command=self.fill_code).grid(row=9,column=3,sticky="w",padx=5)
+        ttk.Button(f,text="确认采购入库",command=self.add_purchase).grid(row=10,column=1,sticky="w",padx=5,pady=14)
+        ttk.Label(f,text=f"分账规则：采购日期早于 {CUTOFF} 的商品按个人商品记录；此后合伙资金商品默认二哥 40%、本人 60%。可按实际资金来源调整。",foreground="#777568").grid(row=11,column=0,columnspan=4,sticky="w",padx=8)
 
+    def on_preset_brand(self,_event=None):
+        brand=self.preset_brand.get().strip()
+        models=[p[1] for p in CAMERA_PRESETS if p[0]==brand]
+        self.preset_model_box.configure(values=models)
+        if models:
+            self.preset_model.set(models[0])
+            self.apply_camera_preset()
+
+    def apply_camera_preset(self,_event=None):
+        model=self.preset_model.get().strip(); brand=self.preset_brand.get().strip()
+        match=next((p for p in CAMERA_PRESETS if p[1]==model and (not brand or p[0]==brand)),None)
+        if not match: match=next((p for p in CAMERA_PRESETS if p[1]==model),None)
+        if not match: return
+        brand,model,category,default_lens,lenses=match
+        self.preset_brand.set(brand); self.preset_model.set(model)
+        self.vars["brand"].set(brand); self.vars["model"].set(model)
+        self.vars["category"].set(category); self.vars["lens"].set(default_lens)
+        self.lens_box.configure(values=lenses)
     def build_month(self):
         f=ttk.Frame(self.month); f.pack(fill="x",pady=8)
         ttk.Label(f,text="月份（YYYY-MM）").pack(side="left")
