@@ -1320,11 +1320,15 @@ class App(tk.Tk):
             n=int(sel[0]);selected["index"]=n;c=checks[n]
             current.set(c["section"]+" / "+c["item"]);status.set(c["status"]);note.set(c["note"]);method.set(c["method"])
         def update_check():
+            nonlocal report_id
             n=selected["index"]
             if n is None:return
             checks[n]["status"]=status.get();checks[n]["note"]=note.get().strip();checks[n]["method"]=method.get().strip()
-            # Update the selected row in place; do not rebuild the Treeview and lose editor state.
             tree.item(str(n),values=(checks[n]["section"],checks[n]["item"],checks[n]["status"],checks[n]["note"]))
+            # Confirming a test item immediately persists this product's entire inspection report.
+            m={k:vv[k].get().strip() for k in vv}
+            m["conclusion"]=conclusion.get().strip();m["general_note"]=general.get().strip()
+            report_id=self.db.save_inspection(iid,m,checks)
         tree.bind("<<TreeviewSelect>>",on_check_select)
         rowbar=ttk.Frame(body);rowbar.pack(fill="x")
         ttk.Button(rowbar,text="确认并保存当前项目结果",command=update_check).pack(side="left",padx=3)
@@ -1390,6 +1394,13 @@ class App(tk.Tk):
                 else:
                     messagebox.showinfo("报告已生成",f"请打开以下 PDF 文件打印：\n{target}",parent=win)
             except Exception as e:messagebox.showerror("打印失败",str(e),parent=win)
+        def close_inspection():
+            try:
+                self.db.save_inspection(iid,collect_meta(),checks)
+            except Exception as e:
+                if not messagebox.askyesno("保存失败","关闭前自动保存失败："+str(e)+"\n仍要关闭窗口吗？",parent=win):return
+            win.destroy()
+        win.protocol("WM_DELETE_WINDOW",close_inspection)
         bottom=ttk.Frame(win,padding=10);bottom.pack(fill="x")
         ttk.Label(bottom,text="提示：未检测项目不会自动判定正常；测速、测光准确性和胶卷实拍请注明实际验证方式。",
                   foreground="#8a5a00").pack(side="left")
