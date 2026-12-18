@@ -533,8 +533,17 @@ def app_dir():
     return Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 
 ROOT = app_dir()
-DB_PATH = ROOT / DB_NAME
-PHOTO_DIR = ROOT / "商品照片"
+# Keep the database in a stable per-user location so moving/updating the EXE does not create a new empty database.
+if sys.platform.startswith("win"):
+    DATA_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "WuyuInventory"
+else:
+    DATA_DIR = Path.home() / ".wuyu_inventory"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+DB_PATH = DATA_DIR / DB_NAME
+LEGACY_DB_PATH = ROOT / DB_NAME
+if not DB_PATH.exists() and LEGACY_DB_PATH.exists() and LEGACY_DB_PATH.resolve() != DB_PATH.resolve():
+    shutil.copy2(LEGACY_DB_PATH, DB_PATH)
+PHOTO_DIR = DATA_DIR / "商品照片"
 QR_DIR = ROOT / "商品二维码"
 
 def inspection_template(category, lens):
@@ -1310,7 +1319,8 @@ class App(tk.Tk):
             n=selected["index"]
             if n is None:return
             checks[n]["status"]=status.get();checks[n]["note"]=note.get().strip();checks[n]["method"]=method.get().strip()
-            fill_tree(n)
+            # Update the selected row in place; do not rebuild the Treeview and lose editor state.
+            tree.item(str(n),values=(checks[n]["section"],checks[n]["item"],checks[n]["status"],checks[n]["note"]))
         tree.bind("<<TreeviewSelect>>",on_check_select)
         rowbar=ttk.Frame(body);rowbar.pack(fill="x")
         ttk.Button(rowbar,text="确认并保存当前项目结果",command=update_check).pack(side="left",padx=3)
