@@ -1186,7 +1186,8 @@ class App(tk.Tk):
             for row_num,row in enumerate(ws.iter_rows(min_row=2,values_only=True),start=2):
                 name=str(cell(row,"进货产品名称") or "").strip()
                 price_value=cell(row,"进货价格（元）")
-                if not name or price_value in (None,""):continue
+                date_source=cell(row,"日期")
+                if not name or price_value in (None,"") or date_source in (None,""):continue
                 source_key=f"excel_import:{Path(path).name}:{ws.title}:{row_num}"
                 if self.db.conn.execute("SELECT 1 FROM items WHERE source_key=?",(source_key,)).fetchone():
                     skipped+=1;continue
