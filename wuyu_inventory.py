@@ -1647,8 +1647,9 @@ class App(tk.Tk):
         sales_in=sum(float(r["sale_price"] or 0) for r in partner_items if r["status"]=="已售")
         sales_cost=sum(float(r["platform_fee"] or 0)+float(r["outbound_shipping"] or 0)+float(r["aftersale_loss"] or 0)
                         for r in partner_items if r["status"]=="已售")
-        available=invested-purchase_out+sales_in-sales_cost-paid_profit
-        self.cap_summary.config(text=f"二哥未退本金：¥{invested:,.2f}；合伙资金累计采购：¥{purchase_out:,.2f}；销售回款：¥{sales_in:,.2f}；已付二哥分红：¥{paid_profit:,.2f}；合伙资金可用余额（估算）：¥{available:,.2f}")
+        refund_out=self.db.conn.execute("SELECT COALESCE(SUM(r.refund_amount),0) FROM returns r JOIN items i ON i.id=r.item_id WHERE i.funding='合伙资金'").fetchone()[0]
+        available=invested-purchase_out+sales_in-sales_cost-refund_out-paid_profit
+        self.cap_summary.config(text=f"二哥未退本金：¥{invested:,.2f}；合伙资金累计采购：¥{purchase_out:,.2f}；销售回款：¥{sales_in:,.2f}；退货退款：¥{refund_out:,.2f}；已付二哥分红：¥{paid_profit:,.2f}；合伙资金可用余额（估算）：¥{available:,.2f}")
 
     def refresh_month(self):
         month=self.month_var.get().strip()
@@ -1684,8 +1685,9 @@ class App(tk.Tk):
         partner_sales=sum(float(r["sale_price"] or 0) for r in partner_items if r["status"]=="已售")
         partner_selling=sum(sum(float(r[k] or 0) for k in ("platform_fee","outbound_shipping","aftersale_loss"))
                             for r in partner_items if r["status"]=="已售")
+        partner_refunds=self.db.conn.execute("SELECT COALESCE(SUM(r.refund_amount),0) FROM returns r JOIN items i ON i.id=r.item_id WHERE i.funding='合伙资金'").fetchone()[0]
         paid_partner=self.db.conn.execute("SELECT COALESCE(SUM(amount),0) FROM capital_ledger WHERE entry_type='已支付二哥分红'").fetchone()[0]
-        available=capital-partner_purchase+partner_sales-partner_selling-paid_partner
+        available=capital-partner_purchase+partner_sales-partner_selling-partner_refunds-paid_partner
         vals={"商品总数":len(rows),"在库数量":len(stock),"已售数量":len(sold),"库存成本":sum(self.db.cost(r) for r in stock),
           "累计销售额":sum(float(r["sale_price"] or 0) for r in sold),"累计商品毛利":sum(self.db.profit(r) for r in sold),
           "本月销售额":rep["销售额"],"本月净利润":rep["净利润"],"合伙资金可用余额（估算）":available}
