@@ -757,7 +757,8 @@ class StoreDB:
           repair_cost REAL DEFAULT 0, inbound_shipping REAL DEFAULT 0, other_cost REAL DEFAULT 0,
           funding TEXT, partner_ratio REAL DEFAULT 0, note TEXT, status TEXT DEFAULT '在库',
           sale_date TEXT, sale_price REAL DEFAULT 0, channel TEXT, platform_fee REAL DEFAULT 0,
-          outbound_shipping REAL DEFAULT 0, aftersale_loss REAL DEFAULT 0
+          outbound_shipping REAL DEFAULT 0, aftersale_loss REAL DEFAULT 0,
+          source_key TEXT
         );
         CREATE TABLE IF NOT EXISTS expenses(
           id INTEGER PRIMARY KEY AUTOINCREMENT, expense_date TEXT, category TEXT, amount REAL, note TEXT
@@ -801,11 +802,13 @@ class StoreDB:
         additions = {
           "partner_ratio":"REAL DEFAULT 0", "funding":"TEXT", "sale_date":"TEXT",
           "sale_price":"REAL DEFAULT 0", "channel":"TEXT", "platform_fee":"REAL DEFAULT 0",
-          "outbound_shipping":"REAL DEFAULT 0", "aftersale_loss":"REAL DEFAULT 0"
+          "outbound_shipping":"REAL DEFAULT 0", "aftersale_loss":"REAL DEFAULT 0",
+          "source_key":"TEXT"
         }
         for name, typ in additions.items():
             if name not in existing:
                 self.conn.execute(f"ALTER TABLE items ADD COLUMN {name} {typ}")
+        self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_items_source_key ON items(source_key) WHERE source_key IS NOT NULL")
         # 按既定合伙约定补齐旧版商品的默认分成：截止日前个人，之后合伙采购按二哥40%
         self.conn.execute("UPDATE items SET partner_ratio=0 WHERE purchase_date < ?", (CUTOFF,))
         self.conn.execute("UPDATE items SET partner_ratio=40, funding=COALESCE(NULLIF(funding,''),'合伙资金') WHERE purchase_date >= ? AND COALESCE(partner_ratio,0)=0", (CUTOFF,))
@@ -1028,7 +1031,7 @@ class App(tk.Tk):
     def build_home(self):
         self.cards=ttk.Frame(self.home); self.cards.pack(fill="x")
         self.stat={}
-        for i,k in enumerate(["商品总数","在库数量","已售数量","库存成本","累计销售额","累计商品毛利","本月销售额","本月净利润","二哥投资余额"]):
+        for i,k in enumerate(["商品总数","在库数量","已售数量","库存成本","累计销售额","累计商品毛利","本月销售额","本月净利润","合伙资金可用余额（估算）"]):
             f=ttk.LabelFrame(self.cards,text=k,padding=(14,12)); f.grid(row=i//3,column=i%3,sticky="nsew",padx=6,pady=6)
             v=ttk.Label(f,text="—",font=("Microsoft YaHei UI",16,"bold"),foreground=self.colors["green"]); v.pack(anchor="w"); self.stat[k]=v
         for c in range(3): self.cards.columnconfigure(c,weight=1)
@@ -1132,6 +1135,7 @@ class App(tk.Tk):
         self.filter=tk.StringVar(value="全部"); cb=ttk.Combobox(bar,textvariable=self.filter,values=["全部","在库","已售"],state="readonly",width=9); cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>",lambda _ : self.refresh_stock())
         ttk.Button(bar,text="查询",command=self.refresh_stock).pack(side="left",padx=5)
+        ttk.Button(bar,text="导入 Excel 进货清单",command=self.import_purchase_excel).pack(side="left",padx=8)
         ttk.Button(bar,text="修改采购",command=self.edit_purchase).pack(side="right",padx=3)
         ttk.Button(bar,text="登记/修改销售",command=self.sale_dialog).pack(side="right",padx=3)
         ttk.Button(bar,text="办理退货",command=self.return_dialog).pack(side="right",padx=3)
@@ -1147,6 +1151,93 @@ class App(tk.Tk):
         foot=ttk.Frame(self.stock); foot.pack(fill="x",pady=5)
         ttk.Button(foot,text="查看商品照片",command=self.view_photos).pack(side="left")
         ttk.Label(foot,text="选择商品后可修改采购/销售、添加照片、生成二维码；双击商品可查看照片。",foreground="#666").pack(side="left",padx=10)
+
+    def import_purchase_excel(self):
+        path=filedialog.askopenfilename(title="选择进货 / 销售清单",filetypes=[("Excel 工作簿","*.xlsx *.xlsm")])
+        if not path:return
+        try:
+            from openpyxl import load_workbook
+        except ImportError:
+            messagebox.showerror("缺少组件","Excel 导入组件未安装，请更新到包含 Excel 导入功能的版本。")
+            return
+        wb=None
+        try:
+            wb=load_workbook(path,data_only=True,read_only=True)
+            ws=wb[wb.sheetnames[0]]
+            headers={str(c.value).strip():c.column for c in ws[1] if c.value is not None}
+            required=["进货产品名称","进货价格（元）"]
+            if any(k not in headers for k in required):
+                raise ValueError("未找到必需列：进货产品名称、进货价格（元）。请确认选择的是进货清单。")
+            def cell(row,name):
+                col=headers.get(name)
+                return row[col-1] if col else None
+            def money(value):
+                try:return float(value) if value not in (None,"") else 0.0
+                except (TypeError,ValueError):return 0.0
+            def month_date(value):
+                if hasattr(value,"strftime"):return value.strftime("%Y-%m-%d")
+                raw=str(value or "").strip().replace("/","-").replace(".","-").strip("-")
+                parts=raw.split("-")
+                if len(parts)>=2 and parts[0].isdigit() and parts[1].isdigit():
+                    return f"{int(parts[0]):04d}-{int(parts[1]):02d}-01"
+                return date.today().isoformat()
+            inserted=0;skipped=0;sold_count=0;review=[]
+            self.db.conn.execute("BEGIN")
+            for row_num,row in enumerate(ws.iter_rows(min_row=2,values_only=True),start=2):
+                name=str(cell(row,"进货产品名称") or "").strip()
+                price_value=cell(row,"进货价格（元）")
+                if not name or price_value in (None,""):continue
+                source_key=f"excel_import:{Path(path).name}:{ws.title}:{row_num}"
+                if self.db.conn.execute("SELECT 1 FROM items WHERE source_key=?",(source_key,)).fetchone():
+                    skipped+=1;continue
+                purchase_price=money(price_value)
+                if purchase_price<=0:
+                    review.append(f"第{row_num}行：采购价无效，已跳过");continue
+                raw_j=str(cell(row,"销售状态") or "").strip()
+                raw_k=str(cell(row,"上架情况") or "").strip()
+                is_sold=(raw_j=="已售" or raw_k=="已售")
+                sale_price=money(cell(row,"实际售出价格（元）"))
+                ship=money(cell(row,"邮费（元）"))
+                note=str(cell(row,"备注") or "").strip()
+                date_value=month_date(cell(row,"日期"))
+                if raw_j=="入库中":note=(note+"；" if note else "")+"原表状态：入库中（请核实到货）"
+                if not is_sold and sale_price>0:
+                    note=(note+"；" if note else "")+f"原表填写售出价¥{sale_price:.2f}，但J/K列未标记已售，暂按在库待核实"
+                if is_sold and sale_price>0:
+                    note=(note+"；" if note else "")+"原表未提供具体销售日期，暂以采购月份首日代填，需核实"
+                d={"code":self.db.next_code(),"brand":"","model":name,"category":"待分类","lens":"",
+                   "condition":"","test_note":"","source":"Excel清单导入","purchase_date":date_value,
+                   "purchase_price":purchase_price,"repair_cost":0,"inbound_shipping":0,"other_cost":0,
+                   "funding":"合伙资金","partner_ratio":40,"note":note,"status":"在库","source_key":source_key}
+                keys=list(d)
+                cur=self.db.conn.execute(f"INSERT INTO items({','.join(keys)}) VALUES({','.join('?' for _ in keys)})",[d[k] for k in keys])
+                item_id=cur.lastrowid
+                if is_sold:
+                    self.db.conn.execute("UPDATE items SET status='已售',sale_date=?,sale_price=?,channel=?,outbound_shipping=? WHERE id=?",
+                        (date_value,sale_price,"未注明",ship,item_id))
+                    if sale_price>0:
+                        item=self.db.conn.execute("SELECT * FROM items WHERE id=?",(item_id,)).fetchone()
+                        direct=self.db.cost(item);selling=ship
+                        profit=sale_price-direct-selling
+                        self.db.conn.execute("""INSERT INTO sales_history(item_id,code,sale_date,sale_price,channel,direct_cost,
+                            selling_cost,profit,partner_ratio,returned) VALUES(?,?,?,?,?,?,?,?,?,0)""",
+                            (item_id,d["code"],date_value,sale_price,"未注明",direct,selling,profit,40))
+                    sold_count+=1
+                inserted+=1
+            self.db.conn.commit()
+            self.refresh()
+            messagebox.showinfo("清单导入完成",
+                f"新增商品：{inserted} 条\n识别为已售：{sold_count} 条\n跳过重复：{skipped} 条"+
+                (f"\n需检查：{len(review)} 条\n"+"\n".join(review[:8]) if review else "")+
+                "\n\n商品编号由软件自动生成。导入商品统一设置为合伙资金、二哥利润分成 40%。")
+        except Exception as e:
+            try:self.db.conn.rollback()
+            except Exception:pass
+            messagebox.showerror("导入失败",str(e))
+        finally:
+            if wb:
+                try:wb.close()
+                except Exception:pass
 
     def build_buy(self):
         self.vars={}
@@ -1550,7 +1641,13 @@ class App(tk.Tk):
             elif r["entry_type"]=="退还投资本金": invested -= float(r["amount"] or 0)
             elif r["entry_type"]=="已支付二哥分红": paid_profit += float(r["amount"] or 0)
             self.cap_tree.insert("","end",values=(r["entry_date"],r["entry_type"],f"{r['amount']:.2f}",r["note"]))
-        self.cap_summary.config(text=f"二哥未退投资本金参考：¥{invested:,.2f}；累计已支付二哥分红：¥{paid_profit:,.2f}（分开核算，不代表银行账户余额）")
+        partner_items=self.db.conn.execute("SELECT * FROM items WHERE funding='合伙资金' AND COALESCE(partner_ratio,0)>0").fetchall()
+        purchase_out=sum(self.db.cost(r) for r in partner_items)
+        sales_in=sum(float(r["sale_price"] or 0) for r in partner_items if r["status"]=="已售")
+        sales_cost=sum(float(r["platform_fee"] or 0)+float(r["outbound_shipping"] or 0)+float(r["aftersale_loss"] or 0)
+                        for r in partner_items if r["status"]=="已售")
+        available=invested-purchase_out+sales_in-sales_cost-paid_profit
+        self.cap_summary.config(text=f"二哥未退本金：¥{invested:,.2f}；合伙资金累计采购：¥{purchase_out:,.2f}；销售回款：¥{sales_in:,.2f}；已付二哥分红：¥{paid_profit:,.2f}；合伙资金可用余额（估算）：¥{available:,.2f}")
 
     def refresh_month(self):
         month=self.month_var.get().strip()
@@ -1581,10 +1678,17 @@ class App(tk.Tk):
         today=date.today().strftime("%Y-%m")
         rep=self.db.report(today)
         capital=self.db.conn.execute("SELECT COALESCE(SUM(CASE WHEN entry_type IN ('二哥投资本金','二哥追加投资') THEN amount WHEN entry_type='退还投资本金' THEN -amount ELSE 0 END),0) FROM capital_ledger").fetchone()[0]
+        partner_items=[r for r in rows if r["funding"]=="合伙资金" and float(r["partner_ratio"] or 0)>0]
+        partner_purchase=sum(self.db.cost(r) for r in partner_items)
+        partner_sales=sum(float(r["sale_price"] or 0) for r in partner_items if r["status"]=="已售")
+        partner_selling=sum(sum(float(r[k] or 0) for k in ("platform_fee","outbound_shipping","aftersale_loss"))
+                            for r in partner_items if r["status"]=="已售")
+        paid_partner=self.db.conn.execute("SELECT COALESCE(SUM(amount),0) FROM capital_ledger WHERE entry_type='已支付二哥分红'").fetchone()[0]
+        available=capital-partner_purchase+partner_sales-partner_selling-paid_partner
         vals={"商品总数":len(rows),"在库数量":len(stock),"已售数量":len(sold),"库存成本":sum(self.db.cost(r) for r in stock),
           "累计销售额":sum(float(r["sale_price"] or 0) for r in sold),"累计商品毛利":sum(self.db.profit(r) for r in sold),
-          "本月销售额":rep["销售额"],"本月净利润":rep["净利润"],"二哥投资余额":capital}
-        for k,v in vals.items():self.stat[k].config(text=f"¥{v:,.2f}" if k in ("库存成本","累计销售额","累计商品毛利","本月销售额","本月净利润","二哥投资余额") else str(v))
+          "本月销售额":rep["销售额"],"本月净利润":rep["净利润"],"合伙资金可用余额（估算）":available}
+        for k,v in vals.items():self.stat[k].config(text=f"¥{v:,.2f}" if k in ("库存成本","累计销售额","累计商品毛利","本月销售额","本月净利润","合伙资金可用余额（估算）") else str(v))
         self.refresh_stock();self.refresh_month();self.refresh_partner()
 
     def backup(self):
