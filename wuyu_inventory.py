@@ -1205,8 +1205,7 @@ class App(tk.Tk):
         ttk.Button(bar,text="添加实物照片",command=self.add_photos).pack(side="right",padx=3)
         ttk.Button(bar,text="生成商品二维码",command=self.make_qr).pack(side="right",padx=3)
         ttk.Button(bar,text="检测 / 打印报告",command=self.inspection_dialog).pack(side="right",padx=3)
-        self.bulk_delete_button=ttk.Button(bar,text="批量删除（0）",command=self.delete_selected_items)
-        self.bulk_delete_button.pack(side="right",padx=3)
+
         cols=("code","brand","model","category","lens","condition","purchase_date","cost","status","age","sale_price","profit")
         self.tree=ttk.Treeview(self.stock,columns=cols,show="headings",selectmode="extended",height=20)
         labels=["商品编号","品牌","机型","类型","镜头","成色","采购日期","总成本","状态","库龄","售价","利润"]
@@ -1214,6 +1213,8 @@ class App(tk.Tk):
         for c,l,w in zip(cols,labels,widths): self.tree.heading(c,text=l); self.tree.column(c,width=w,anchor="center")
         self.tree.pack(fill="both",expand=True); self.tree.bind("<<TreeviewSelect>>",self.on_select); self.tree.bind("<<TreeviewSelect>>",lambda _ : self.update_selection_hint(),add="+"); self.tree.bind("<Double-1>",lambda _ : self.view_photos()); self.tree.bind("<Button-3>",self.on_stock_right_click)
         foot=ttk.Frame(self.stock); foot.pack(fill="x",pady=5)
+        self.bulk_delete_button=ttk.Button(foot,text="批量删除（0）",command=self.delete_selected_items)
+        self.bulk_delete_button.pack(side="left",padx=(0,8))
         ttk.Button(foot,text="查看商品照片",command=self.view_photos).pack(side="left")
         ttk.Label(foot,text="支持 Ctrl 多选、Shift 连选；已售或有销售历史的商品不可批量删除。",foreground="#666").pack(side="left",padx=10)
         self.update_selection_hint()
