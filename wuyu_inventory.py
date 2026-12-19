@@ -1094,6 +1094,69 @@ class App(tk.Tk):
         try: menu.tk_popup(event.x_root,event.y_root)
         finally: menu.grab_release()
 
+    def update_selection_hint(self):
+        """同步显示当前商品列表的多选数量。"""
+        if hasattr(self,"bulk_delete_button"):
+            count=len(self.tree.selection())
+            self.bulk_delete_button.config(text=f"批量删除（{count}）")
+
+    def delete_selected_items(self):
+        """批量删除选中的未售商品；保留所有存在销售历史的记录。"""
+        selected=self.tree.selection()
+        if not selected:
+            messagebox.showwarning("提示","请先在商品列表中多选需要删除的商品。可按住 Ctrl 或 Shift 选择多条记录。")
+            return
+        ids=[int(x) for x in selected]
+        eligible=[];protected=[]
+        for iid in ids:
+            row=self.db.conn.execute("SELECT id,code,brand,model,status FROM items WHERE id=?",(iid,)).fetchone()
+            if not row:continue
+            history=self.db.conn.execute("SELECT COUNT(*) FROM sales_history WHERE item_id=?",(iid,)).fetchone()[0]
+            if history or row["status"]=="已售":
+                protected.append(row)
+            else:
+                eligible.append(row)
+        if not eligible:
+            messagebox.showwarning("无法删除","选中的商品均为已售商品或存在销售历史。为保留交易和分账记录，系统不会删除这些商品。")
+            return
+        names=[f"{r['code']} · {r['brand'] or ''} {r['model']}" for r in eligible[:8]]
+        detail="\n".join(names)
+        if len(eligible)>8:detail+=f"\n……另有 {len(eligible)-8} 件"
+        warning=(f"本次选中 {len(ids)} 件商品。\n\n"
+                 f"可以删除：{len(eligible)} 件\n"
+                 f"跳过保护：{len(protected)} 件（已售或有销售历史）\n\n"
+                 f"将删除以下商品及其检测记录、照片关联和二维码：\n{detail}\n\n此操作不可撤销，是否继续？")
+        if not messagebox.askyesno("确认批量删除",warning):
+            return
+        media_paths=[]
+        try:
+            self.db.conn.execute("BEGIN")
+            for row in eligible:
+                iid=row["id"]
+                media_paths.extend(r[0] for r in self.db.conn.execute(
+                    "SELECT file_path FROM product_photos WHERE item_id=?",(iid,)).fetchall())
+                report=self.db.conn.execute(
+                    "SELECT id FROM inspection_reports WHERE item_id=?",(iid,)).fetchone()
+                if report:
+                    media_paths.extend(r[0] for r in self.db.conn.execute(
+                        "SELECT file_path FROM inspection_photos WHERE report_id=?",(report["id"],)).fetchall())
+                media_paths.append(str(QR_DIR/(row["code"]+".png")))
+                self.db.conn.execute("DELETE FROM items WHERE id=?",(iid,))
+            self.db.conn.commit()
+            for p in media_paths:
+                try:
+                    path=Path(p)
+                    if path.exists() and path.is_file():path.unlink()
+                except Exception:pass
+            self.selected_id=None
+            self.refresh()
+            message=f"批量删除完成：已删除 {len(eligible)} 件商品。"
+            if protected:message+=f"\n另有 {len(protected)} 件已售或有销售历史的商品已自动跳过，未作改动。"
+            messagebox.showinfo("删除完成",message)
+        except Exception as e:
+            self.db.conn.rollback()
+            messagebox.showerror("批量删除失败",str(e))
+
     def delete_selected_item(self):
         iid=self.get_selected()
         if iid is None:return
@@ -1142,15 +1205,18 @@ class App(tk.Tk):
         ttk.Button(bar,text="添加实物照片",command=self.add_photos).pack(side="right",padx=3)
         ttk.Button(bar,text="生成商品二维码",command=self.make_qr).pack(side="right",padx=3)
         ttk.Button(bar,text="检测 / 打印报告",command=self.inspection_dialog).pack(side="right",padx=3)
+        self.bulk_delete_button=ttk.Button(bar,text="批量删除（0）",command=self.delete_selected_items)
+        self.bulk_delete_button.pack(side="right",padx=3)
         cols=("code","brand","model","category","lens","condition","purchase_date","cost","status","age","sale_price","profit")
-        self.tree=ttk.Treeview(self.stock,columns=cols,show="headings",height=20)
+        self.tree=ttk.Treeview(self.stock,columns=cols,show="headings",selectmode="extended",height=20)
         labels=["商品编号","品牌","机型","类型","镜头","成色","采购日期","总成本","状态","库龄","售价","利润"]
         widths=[140,75,130,85,115,70,95,90,65,60,85,85]
         for c,l,w in zip(cols,labels,widths): self.tree.heading(c,text=l); self.tree.column(c,width=w,anchor="center")
-        self.tree.pack(fill="both",expand=True); self.tree.bind("<<TreeviewSelect>>",self.on_select); self.tree.bind("<Double-1>",lambda _ : self.view_photos()); self.tree.bind("<Button-3>",self.on_stock_right_click)
+        self.tree.pack(fill="both",expand=True); self.tree.bind("<<TreeviewSelect>>",self.on_select); self.tree.bind("<<TreeviewSelect>>",lambda _ : self.update_selection_hint(),add="+"); self.tree.bind("<Double-1>",lambda _ : self.view_photos()); self.tree.bind("<Button-3>",self.on_stock_right_click)
         foot=ttk.Frame(self.stock); foot.pack(fill="x",pady=5)
         ttk.Button(foot,text="查看商品照片",command=self.view_photos).pack(side="left")
-        ttk.Label(foot,text="选择商品后可修改采购/销售、添加照片、生成二维码；双击商品可查看照片。",foreground="#666").pack(side="left",padx=10)
+        ttk.Label(foot,text="支持 Ctrl 多选、Shift 连选；已售或有销售历史的商品不可批量删除。",foreground="#666").pack(side="left",padx=10)
+        self.update_selection_hint()
 
     def import_purchase_excel(self):
         path=filedialog.askopenfilename(title="选择进货 / 销售清单",filetypes=[("Excel 工作簿","*.xlsx *.xlsm")])
