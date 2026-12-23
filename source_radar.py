@@ -79,7 +79,7 @@ class SourceRadarTab:
     def _seed_tasks(self):
         if self.conn.execute("SELECT COUNT(*) FROM source_tasks").fetchone()[0]:
             return
-        now = datetime.now()
+        now = datetime.now() + timedelta(hours=1)
         for brand, model, en, jp in PRESETS:
             terms = " | ".join(dict.fromkeys([f"{brand} {model}", en, jp, model]))
             self.conn.execute("INSERT INTO source_tasks(brand,model,keywords,enabled,interval_hours,last_scan,next_scan,created_at) VALUES(?,?,?,?,?,?,?,?)",
@@ -162,7 +162,7 @@ class SourceRadarTab:
         existing=self.conn.execute("SELECT id FROM source_tasks WHERE model=?",(model,)).fetchone()
         if existing: messagebox.showinfo("提示","该机型已经在监控列表中");return
         terms=f"{value} | {model} | {model} 中古 | {model} ジャンク"
-        now=datetime.now().isoformat(timespec="minutes")
+        now=(datetime.now()+timedelta(hours=1)).isoformat(timespec="minutes")
         self.conn.execute("INSERT INTO source_tasks(brand,model,keywords,enabled,interval_hours,last_scan,next_scan,created_at) VALUES(?,?,?,?,?,?,?,?)",
             (brand,model,terms,1,1,"",now));self.conn.commit()
         self._refresh_tasks()
