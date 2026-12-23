@@ -5,6 +5,7 @@ from pathlib import Path
 from datetime import date, datetime
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
+from source_radar import SourceRadarTab
 
 APP_NAME = "雾雨中古铺子 2.2"
 CUTOFF = "2026-09-11"
@@ -1026,7 +1027,9 @@ class App(tk.Tk):
         self.buy=ttk.Frame(self.tabs,padding=16,style="Panel.TFrame"); self.tabs.add(self.buy,text="  ＋  采购入库  ")
         self.month=ttk.Frame(self.tabs,padding=16,style="Panel.TFrame"); self.tabs.add(self.month,text="  ▤  月度报表  ")
         self.partner=ttk.Frame(self.tabs,padding=16,style="Panel.TFrame"); self.tabs.add(self.partner,text="  ◉  投资与分账  ")
+        self.radar=ttk.Frame(self.tabs,padding=14,style="Panel.TFrame"); self.tabs.add(self.radar,text="  ◎  货源雷达  ")
         self.build_home(); self.build_stock(); self.build_buy(); self.build_month(); self.build_partner()
+        self.source_radar=SourceRadarTab(self.radar, DB_PATH)
 
     def build_home(self):
         self.cards=ttk.Frame(self.home); self.cards.pack(fill="x")
@@ -1783,6 +1786,8 @@ class App(tk.Tk):
         messagebox.showinfo("导出完成",f"已导出 {len(rows)} 条商品记录。")
 
     def close(self):
+        try: self.source_radar.close()
+        except Exception: pass
         self.db.conn.close();self.destroy()
 
 if __name__=="__main__":
