@@ -534,8 +534,11 @@ def app_dir():
     return Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 
 ROOT = app_dir()
-# Keep the database in a stable per-user location so moving/updating the EXE does not create a new empty database.
-if sys.platform.startswith("win"):
+# 数据目录支持迁移到其他磁盘：优先读取 WUYU_DATA_DIR，未设置时沿用旧版默认路径。
+_custom_data_dir = os.environ.get("WUYU_DATA_DIR", "").strip()
+if _custom_data_dir:
+    DATA_DIR = Path(os.path.expandvars(_custom_data_dir)).expanduser()
+elif sys.platform.startswith("win"):
     DATA_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "WuyuInventory"
 else:
     DATA_DIR = Path.home() / ".wuyu_inventory"
@@ -547,7 +550,7 @@ if not DB_PATH.exists() and LEGACY_DB_PATH.exists() and LEGACY_DB_PATH.resolve()
 PHOTO_DIR = DATA_DIR / "商品照片"
 QR_DIR = DATA_DIR / "商品二维码"
 INSPECTION_DIR = DATA_DIR / "检测报告"
-# Migrate legacy media folders on first launch along with the database.
+# 仅在目标目录不存在时迁移旧版媒体目录，避免覆盖用户已有数据。
 for _folder in ("商品照片", "商品二维码", "检测报告"):
     _old_dir, _new_dir = ROOT / _folder, DATA_DIR / _folder
     if _old_dir.exists() and not _new_dir.exists() and _old_dir.resolve() != _new_dir.resolve():
